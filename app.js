@@ -54,7 +54,7 @@ function defaults() {
         E({ id: 'facepull', name: 'Face Pulls', wHyp: 20, min: 12, max: 15 }),
       ] },
     ],
-    sessions: [], drafts: {}, lastCheckin: null, checkins: [],
+    sessions: [], drafts: {}, lastCheckin: null, checkins: [], shelf: {},
     name: '', goalDays: 3, exp: null, sleepAvg: null, protein: null, goal: null, onboarded: false, today: null,
   };
 }
@@ -148,6 +148,222 @@ function evaluate(ex, m) {
   }
   const best = Math.min(...l.reps);
   return { action: 'hold', title: 'Add a rep', why: `Beat last time: aim for ${Math.min(best + 1, sc.max)}+ on every set. At ${sc.max} on all sets, add weight.` };
+}
+
+/* ───────────────────────── exercise variations (swap / library) ─────────────────────────
+   `rel` = typical logged weight relative to the group's reference lift, used only to ESTIMATE a start weight
+   when you swap (e.g. 20 kg dumbbells per hand ≈ 50 kg on a barbell). `start` = fallback start weight in kg.
+   Everything is an estimate: start light and adjust.                                                           */
+const V = (id, name, eq, o = {}) => Object.assign({ id, name, eq }, o);
+const C = { kind: 'compound' };
+const GROUPS = [
+  { id: 'hpress', name: 'Chest press', variants: [
+    V('bbbench', 'Barbell Bench Press', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 30, bar: 20 }),
+    V('dbbench', 'Dumbbell Bench Press', 'Dumbbell', { ...C, load: 'hand', strength: true, rel: 0.4, start: 10 }),
+    V('machchest', 'Machine Chest Press', 'Machine', { ...C, strength: true, rel: 0.8, start: 30 }),
+    V('smithbench', 'Smith Machine Bench Press', 'Smith', { ...C, strength: true, rel: 0.9, start: 30 }),
+    V('pushup', 'Push-ups', 'Bodyweight', { ...C, load: 'bw', min: 8, max: 15 }),
+  ] },
+  { id: 'ipress', name: 'Incline press', variants: [
+    V('bbincline', 'Incline Barbell Press', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 30, bar: 20, note: 'upper chest' }),
+    V('incline', 'Incline Dumbbell Press', 'Dumbbell', { ...C, load: 'hand', strength: true, rel: 0.38, start: 10, note: 'upper chest' }),
+    V('machincline', 'Incline Machine Press', 'Machine', { ...C, strength: true, rel: 0.8, start: 25, note: 'upper chest' }),
+  ] },
+  { id: 'ohp', name: 'Shoulder press', variants: [
+    V('bbohp', 'Barbell Overhead Press', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 25, bar: 20 }),
+    V('shoulder', 'Dumbbell Shoulder Press', 'Dumbbell', { ...C, load: 'hand', strength: true, rel: 0.4, start: 7.5 }),
+    V('machshoulder', 'Machine Shoulder Press', 'Machine', { ...C, strength: true, rel: 0.8, start: 25 }),
+    V('arnold', 'Arnold Press', 'Dumbbell', { ...C, load: 'hand', rel: 0.3, start: 7.5 }),
+  ] },
+  { id: 'squat', name: 'Squat', variants: [
+    V('squat', 'Barbell Back Squat', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 30 }),
+    V('frontsq', 'Front Squat', 'Barbell', { ...C, perSide: true, strength: true, rel: 0.8, start: 30, bar: 20 }),
+    V('goblet', 'Goblet Squat', 'Dumbbell', { ...C, rel: 0.35, start: 10, note: 'hold one dumbbell at your chest' }),
+    V('legpress', 'Leg Press', 'Machine', { ...C, strength: true, rel: 1.6, start: 60, note: 'total load on the sled' }),
+    V('hacksq', 'Hack Squat', 'Machine', { ...C, strength: true, rel: 1, start: 40 }),
+    V('smithsq', 'Smith Machine Squat', 'Smith', { ...C, strength: true, rel: 0.9, start: 30 }),
+  ] },
+  { id: 'thrust', name: 'Hip thrust / glutes', variants: [
+    V('hipthrust', 'Barbell Hip Thrust', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 40 }),
+    V('dbthrust', 'Dumbbell Hip Thrust', 'Dumbbell', { ...C, rel: 0.4, start: 15, note: 'one dumbbell across the hips' }),
+    V('machthrust', 'Hip Thrust Machine', 'Machine', { ...C, strength: true, rel: 1, start: 40 }),
+    V('cablepull', 'Cable Pull-Through', 'Cable', { rel: 0.35, start: 15, note: 'hip hinge' }),
+    V('glutebridge', 'Glute Bridge', 'Bodyweight', { load: 'bw', min: 12, max: 20 }),
+  ] },
+  { id: 'split', name: 'Split squat / lunge', variants: [
+    V('bss', 'Bulgarian Split Squat (dumbbells)', 'Dumbbell', { ...C, load: 'hand', strength: true, rel: 0.35, start: 7.5, min: 8, max: 10, note: 'reps per leg' }),
+    V('bbbss', 'Bulgarian Split Squat (barbell)', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 30, bar: 20, min: 8, max: 10, note: 'reps per leg' }),
+    V('smithsplit', 'Smith Machine Split Squat', 'Smith', { ...C, rel: 0.9, start: 20, min: 8, max: 10, note: 'reps per leg' }),
+    V('revlunge', 'Reverse Lunge', 'Dumbbell', { ...C, load: 'hand', rel: 0.35, start: 7.5, min: 8, max: 12, note: 'reps per leg' }),
+    V('walklunge', 'Walking Lunge', 'Dumbbell', { ...C, load: 'hand', rel: 0.35, start: 7.5, min: 10, max: 14, note: 'steps per leg' }),
+    V('stepup', 'Step-ups', 'Dumbbell', { ...C, load: 'hand', rel: 0.3, start: 7.5, min: 8, max: 12, note: 'reps per leg' }),
+  ] },
+  { id: 'hinge', name: 'Hip hinge', variants: [
+    V('rdl', 'Dumbbell Romanian Deadlift', 'Dumbbell', { ...C, load: 'hand', rel: 0.4, start: 12.5 }),
+    V('bbrdl', 'Barbell Romanian Deadlift', 'Barbell', { ...C, perSide: true, strength: true, rel: 1, start: 30, bar: 20 }),
+    V('slrdl', 'Single-Leg RDL', 'Dumbbell', { ...C, rel: 0.25, start: 7.5, note: 'reps per leg · one dumbbell' }),
+    V('goodmorning', 'Good Morning', 'Barbell', { ...C, perSide: true, rel: 0.5, start: 25, bar: 20, note: 'start light' }),
+    V('backext', 'Back Extension', 'Bodyweight', { load: 'bw', min: 10, max: 15 }),
+  ] },
+  { id: 'calf', name: 'Calf raise', variants: [
+    V('calf', 'Dumbbell Calf Raise', 'Dumbbell', { load: 'hand', rel: 0.3, start: 7.5, min: 10, max: 15 }),
+    V('machcalf', 'Standing Calf Raise (machine)', 'Machine', { rel: 1, start: 40, min: 10, max: 15 }),
+    V('seatedcalf', 'Seated Calf Raise', 'Machine', { rel: 0.6, start: 25, min: 12, max: 15 }),
+    V('lpcalf', 'Leg Press Calf Raise', 'Machine', { rel: 1.5, start: 50, min: 12, max: 15 }),
+    V('slcalf', 'Single-Leg Calf Raise', 'Bodyweight', { load: 'bw', min: 10, max: 15, note: 'reps per leg' }),
+  ] },
+  { id: 'legcurl', name: 'Hamstring curl', variants: [
+    V('hamcurl', 'Hamstring Curl (machine)', 'Machine', { rel: 1, start: 30 }),
+    V('lyingcurl', 'Lying Leg Curl', 'Machine', { rel: 1, start: 30 }),
+    V('seatedcurl', 'Seated Leg Curl', 'Machine', { rel: 1.1, start: 30 }),
+    V('nordic', 'Nordic Hamstring Curl', 'Bodyweight', { load: 'bw', min: 3, max: 8, note: 'advanced — use a partner or band' }),
+  ] },
+  { id: 'adduct', name: 'Hip adductor / abductor', variants: [
+    V('addabd', 'Hip Adductor / Abductor (machine)', 'Machine', { start: 30 }),
+    V('adductor', 'Hip Adductor Machine', 'Machine', { start: 30 }),
+    V('abductor', 'Hip Abductor Machine', 'Machine', { start: 30 }),
+    V('cableabd', 'Cable Hip Abduction', 'Cable', { start: 5, note: 'reps per leg' }),
+    V('bandwalk', 'Banded Lateral Walk', 'Band', { load: 'bw', min: 10, max: 15, note: 'steps each way' }),
+  ] },
+  { id: 'pallof', name: 'Anti-rotation core', variants: [
+    V('pallof', 'Pallof Press (cable)', 'Cable', { start: 7.5, note: 'reps per side' }),
+    V('woodchop', 'Cable Woodchop', 'Cable', { start: 10, note: 'reps per side' }),
+    V('bandpallof', 'Pallof Press (band)', 'Band', { load: 'bw', min: 10, max: 15, note: 'reps per side' }),
+    V('plank', 'Plank', 'Bodyweight', { load: 'bw', min: 20, max: 45, note: 'seconds held' }),
+    V('sideplank', 'Side Plank', 'Bodyweight', { load: 'bw', min: 15, max: 40, note: 'seconds held per side' }),
+  ] },
+  { id: 'abs', name: 'Abs (flexion)', variants: [
+    V('crunch', 'Crunches', 'Bodyweight', { load: 'bw', min: 15, max: 20 }),
+    V('cablecrunch', 'Cable Crunch', 'Cable', { start: 20, min: 10, max: 15 }),
+    V('hangraise', 'Hanging Knee Raise', 'Bodyweight', { load: 'bw', min: 8, max: 15 }),
+    V('revcrunch', 'Reverse Crunch', 'Bodyweight', { load: 'bw', min: 10, max: 15 }),
+    V('declinesit', 'Decline Sit-up', 'Bodyweight', { load: 'bw', min: 10, max: 15 }),
+  ] },
+  { id: 'core', name: 'Core stability', variants: [
+    V('deadbug', 'Dead Bugs', 'Bodyweight', { load: 'bw', min: 10, max: 12, note: 'reps per side' }),
+    V('birddog', 'Bird Dog', 'Bodyweight', { load: 'bw', min: 10, max: 12, note: 'reps per side' }),
+    V('hollow', 'Hollow Hold', 'Bodyweight', { load: 'bw', min: 20, max: 40, note: 'seconds held' }),
+    V('rollout', 'Ab Wheel Rollout', 'Bodyweight', { load: 'bw', min: 6, max: 10, note: 'start from your knees' }),
+  ] },
+  { id: 'vpull', name: 'Vertical pull (lats)', variants: [
+    V('latpd', 'Lat Pulldown (wide grip)', 'Cable', { ...C, strength: true, rel: 1, start: 35 }),
+    V('neutralpd', 'Neutral-Grip Pulldown', 'Cable', { ...C, strength: true, rel: 1, start: 35 }),
+    V('vbarpd', 'Close-Grip (V-bar) Pulldown', 'Cable', { ...C, strength: true, rel: 1, start: 35 }),
+    V('sapd', 'Single-Arm Cable Pulldown', 'Cable', { ...C, rel: 0.5, start: 15, note: 'reps per arm' }),
+    V('pullup', 'Pull-ups', 'Bodyweight', { ...C, load: 'bw', min: 5, max: 10 }),
+  ] },
+  { id: 'row', name: 'Rows', variants: [
+    V('latrow', 'Seated Cable / Machine Row', 'Cable', { ...C, strength: true, rel: 1, start: 35 }),
+    V('chestrow', 'Chest-Supported Machine Row', 'Machine', { ...C, strength: true, rel: 1, start: 30 }),
+    V('bbrow', 'Barbell Bent-Over Row', 'Barbell', { ...C, perSide: true, strength: true, rel: 0.8, start: 30, bar: 20 }),
+    V('tbar', 'T-Bar Row', 'Barbell', { ...C, strength: true, rel: 0.8, start: 30 }),
+    V('sarow', 'Single-Arm Dumbbell Row', 'Dumbbell', { ...C, load: 'hand', rel: 0.4, start: 12.5, note: 'reps per arm' }),
+    V('csdbrow', 'Chest-Supported Dumbbell Row', 'Dumbbell', { ...C, load: 'hand', rel: 0.3, start: 10 }),
+    V('cablesarow', 'Single-Arm Cable Row', 'Cable', { ...C, rel: 0.45, start: 15, note: 'reps per arm' }),
+    V('invrow', 'Inverted Row', 'Bodyweight', { ...C, load: 'bw', min: 8, max: 12 }),
+  ] },
+  { id: 'reardelt', name: 'Rear delts', variants: [
+    V('rear', 'Rear Delt Fly (machine)', 'Machine', { start: 20, min: 12, max: 15 }),
+    V('dbrear', 'Dumbbell Rear Delt Fly', 'Dumbbell', { load: 'hand', start: 5, min: 12, max: 15 }),
+    V('cablerear', 'Cable Reverse Fly', 'Cable', { start: 7.5, min: 12, max: 15 }),
+  ] },
+  { id: 'facepull', name: 'Face pull', variants: [
+    V('facepull', 'Face Pulls (cable)', 'Cable', { start: 20, min: 12, max: 15 }),
+    V('bandfp', 'Band Face Pulls', 'Band', { load: 'bw', min: 12, max: 20 }),
+  ] },
+  { id: 'biceps', name: 'Biceps', variants: [
+    V('bbcurl', 'Barbell Curl', 'Barbell', { start: 5, min: 8, max: 10, note: 'plates only — plus the bar' }),
+    V('ezcurl', 'EZ-Bar Curl', 'Barbell', { start: 5, min: 8, max: 12, note: 'plates only — plus the bar' }),
+    V('dbcurl', 'Dumbbell Curl', 'Dumbbell', { load: 'hand', start: 7.5 }),
+    V('hammer', 'Hammer Curls', 'Dumbbell', { load: 'hand', start: 7.5 }),
+    V('crosshammer', 'Cross-Body Hammer Curl', 'Dumbbell', { load: 'hand', start: 7.5 }),
+    V('inclinecurl', 'Incline Dumbbell Curl', 'Dumbbell', { load: 'hand', start: 5 }),
+    V('preacher', 'Preacher Curl', 'Machine', { start: 5, note: 'EZ bar — plates only' }),
+    V('cablecurl', 'Cable Curl', 'Cable', { start: 15 }),
+    V('ropehammer', 'Rope Hammer Curl (cable)', 'Cable', { start: 15 }),
+  ] },
+  { id: 'triceps', name: 'Triceps', variants: [
+    V('ohtri', 'Overhead DB Tricep Extension', 'Dumbbell', { start: 12.5 }),
+    V('pushdown', 'Rope Tricep Pushdown', 'Cable', { start: 15 }),
+    V('barpushdown', 'Straight-Bar Pushdown', 'Cable', { start: 20 }),
+    V('sapushdown', 'Single-Arm Cable Pushdown', 'Cable', { start: 7.5, note: 'reps per arm' }),
+    V('ohcable', 'Overhead Cable Extension', 'Cable', { start: 15 }),
+    V('skull', 'EZ-Bar Skull Crusher', 'Barbell', { start: 5, note: 'plates only — plus the bar' }),
+    V('cgbench', 'Close-Grip Bench Press', 'Barbell', { ...C, perSide: true, strength: true, start: 30, bar: 20 }),
+    V('dips', 'Dips', 'Bodyweight', { ...C, load: 'bw', min: 6, max: 10 }),
+    V('benchdips', 'Bench Dips', 'Bodyweight', { load: 'bw', min: 8, max: 15 }),
+  ] },
+  { id: 'lateral', name: 'Side delts', variants: [
+    V('lateral', 'Dumbbell Lateral Raises', 'Dumbbell', { load: 'hand', start: 5, min: 12, max: 15, note: 'side delts' }),
+    V('cablelat', 'Cable Lateral Raise', 'Cable', { start: 5, min: 12, max: 15, note: 'reps per arm' }),
+    V('machlat', 'Lateral Raise Machine', 'Machine', { start: 20, min: 12, max: 15 }),
+  ] },
+];
+const SPEC = {}, GROUP_OF = {};
+GROUPS.forEach(g => g.variants.forEach(v => { SPEC[v.id] = v; GROUP_OF[v.id] = g.id; }));
+const groupById = id => GROUPS.find(g => g.id === id);
+const inProgram = id => allEx().some(e => e.id === id);
+const roundW = w => w < 10 ? Math.round(w / 1.25) * 1.25 : Math.round(w / 2.5) * 2.5;
+
+// Estimate a start weight (kg) for `spec`, converting from `src` (the lift being replaced) when we can.
+function startFor(spec, src) {
+  if (spec.load === 'bw') return { wHyp: 0, wStr: 0 };
+  let w = spec.start != null ? spec.start : 10;
+  const sSpec = src && SPEC[src.id];
+  if (src && src.load !== 'bw' && sSpec && sSpec.rel && spec.rel && src.wHyp > 0) w = src.wHyp * (spec.rel / sSpec.rel);
+  w = Math.max(roundW(w), spec.bar || 0);
+  let ws = w;
+  if (spec.strength) ws = roundW(w * ((src && src.strength && src.wHyp > 0) ? src.wStr / src.wHyp : 1.15));
+  return { wHyp: w, wStr: Math.max(ws, w) };
+}
+function buildFromSpec(spec, src) {
+  const sw = startFor(spec, src);
+  return E({ id: spec.id, name: spec.name, kind: spec.kind || 'accessory', load: spec.load || 'total', perSide: !!spec.perSide, strength: !!spec.strength,
+    wHyp: sw.wHyp, wStr: sw.wStr, inc: spec.inc || 2.5, min: spec.min || 10, max: spec.max || 12, note: spec.note || '', bar: spec.bar || 0 });
+}
+const eqOf = ex => (SPEC[ex.id] || {}).eq || '';
+const swapOptions = id => { const g = groupById(GROUP_OF[id]); return g ? g.variants.filter(v => v.id !== id && !inProgram(v.id)) : []; };
+const startLabel = (spec, w) => spec.load === 'bw' ? 'bodyweight' : `${spec.load === 'hand' ? '≈ ' + wLabel(w) + ' per hand' : '≈ ' + wLabel(w)}`;
+
+function swapSheet(id) {
+  const ex = findEx(id), opts = swapOptions(id);
+  if (!GROUP_OF[id]) return openSheet(`<h2>No built-in swaps</h2><p class="lead">${esc(ex.name)} is a custom exercise. Use <b>Edit exercise</b> to rename it, or <b>Add exercise → library</b> to pick a ready-made one.</p><div class="stack"><button class="btn" data-action="sheet-close">Close</button></div>`);
+  const key = (spec) => (state.mode === 'str' && spec.strength) ? 'wStr' : 'wHyp';
+  openSheet(`<h2>Swap variation</h2><p class="lead">Replace <b>${esc(ex.name)}</b> with another version of the same movement. Your old weights and history are kept — swap back any time.</p>
+    ${opts.length ? opts.map(v => {
+      const shelved = state.shelf[v.id];
+      const w = shelved ? shelved[key(v)] : startFor(v, ex)[key(v)];
+      return `<button class="li" data-action="do-swap" data-id="${esc(id)}" data-to="${v.id}"><div class="grow"><div class="name" style="font-size:15.5px">${esc(v.name)}${shelved ? '<span class="tag">last used</span>' : ''}</div>
+        <div class="sub">${esc(v.eq)} · ${shelved ? 'last: ' : 'start '}${startLabel(v, w)}</div></div><span class="sub">⇄</span></button>`;
+    }).join('') : '<p class="hint">Every alternative is already in your program.</p>'}
+    <p class="hint" style="margin:10px 4px">Start weights are estimates based on your current lift — begin lighter and adjust with the +/− buttons.</p>
+    <div class="stack"><button class="btn" data-action="sheet-close">Cancel</button></div>`);
+}
+function doSwap(oldId, toId) {
+  const day = state.days.find(d => d.exercises.some(e => e.id === oldId)); if (!day) return;
+  const idx = day.exercises.findIndex(e => e.id === oldId), old = day.exercises[idx], spec = SPEC[toId]; if (!spec) return;
+  const dr = state.drafts[day.id];
+  if (dr && dr.ex[oldId] && dr.ex[oldId].reps.some(r => r != null)) return toast('Clear this exercise’s logged sets first');
+  const fresh = state.shelf[toId] || buildFromSpec(spec, old);
+  delete state.shelf[toId]; state.shelf[old.id] = old;
+  day.exercises[idx] = fresh;
+  if (dr) delete dr.ex[oldId];
+  if (rest && rest.id === oldId) timerReset();
+  save(); closeSheet(); render(); toast(`Swapped to ${fresh.name}`);
+}
+function librarySheet(filter = 'all') {
+  const rows = GROUPS.filter(g => filter === 'all' || g.id === filter).flatMap(g => g.variants.filter(v => !inProgram(v.id)).map(v => ({ g, v })));
+  openSheet(`<h2>Exercise library</h2><p class="lead">Adds to <b>${esc(curDay().name)}</b>. Barbell, dumbbell, machine, cable and bodyweight options.</p>
+    <div class="chips"><button class="chip ${filter === 'all' ? 'on' : ''}" data-action="lib-filter" data-g="all">All</button>${GROUPS.map(g => `<button class="chip ${filter === g.id ? 'on' : ''}" data-action="lib-filter" data-g="${g.id}">${esc(g.name)}</button>`).join('')}</div>
+    ${rows.length ? rows.map(({ g, v }) => `<button class="li" data-action="lib-add" data-to="${v.id}"><div class="grow"><div class="name" style="font-size:15.5px">${esc(v.name)}</div><div class="sub">${esc(v.eq)} · ${esc(g.name)}</div></div><span class="sub">＋</span></button>`).join('') : '<p class="hint">Nothing left in this category — you already have them all.</p>'}
+    <div class="stack" style="margin-top:8px"><button class="btn" data-action="edit-new">Create a custom exercise instead</button><button class="btn" data-action="sheet-close">Close</button></div>`);
+}
+function libAdd(toId) {
+  const spec = SPEC[toId]; if (!spec || inProgram(toId)) return;
+  const sib = allEx().find(e => GROUP_OF[e.id] === GROUP_OF[toId] && e.load !== 'bw');
+  const ex = state.shelf[toId] || buildFromSpec(spec, sib);
+  delete state.shelf[toId];
+  curDay().exercises.push(ex); save(); closeSheet(); render(); toast(`Added ${ex.name}`);
 }
 
 /* ───────────────────────── personality: quotes, facts, coach ───────────────────────── */
@@ -574,7 +790,7 @@ function card(ex) {
 
   let stepper = '';
   if (!bw) {
-    const sub = ex.load === 'hand' ? 'per hand' : ex.perSide ? `${fmtW(w / 2)} ${state.unit} / side` : (ex.note && ex.id === 'bbcurl' ? 'plates + bar' : 'total');
+    const sub = ex.load === 'hand' ? 'per hand' : ex.perSide ? (ex.bar ? `${fmtW(Math.max(0, (w - ex.bar) / 2))} ${state.unit} / side + ${fmtW(ex.bar)} bar` : `${fmtW(w / 2)} ${state.unit} / side`) : (ex.note && ex.id === 'bbcurl' ? 'plates + bar' : 'total');
     stepper = `<div class="stepper">
       <button data-action="wstep" data-id="${ex.id}" data-dir="-1" aria-label="Lighter">−</button>
       <button class="val" data-action="wedit" data-id="${ex.id}"><b>${fmtW(w)} <span style="font-size:15px;color:var(--muted)">${state.unit}</span></b><small>${sub}</small></button>
@@ -596,7 +812,8 @@ function card(ex) {
 
   return `<section class="card ${done ? 'done' : ''}">
     <div class="row between"><div class="grow"><div class="name">${esc(ex.name)}${newTag}${tag}</div>
-      <div class="sub">${rangeLabel(sc)}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
+      <div class="sub">${rangeLabel(sc)}${eqOf(ex) ? ' · ' + esc(eqOf(ex)) : ''}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
+      ${(swapOptions(ex.id).length || Object.keys(state.shelf).some(k => GROUP_OF[k] === GROUP_OF[ex.id])) && GROUP_OF[ex.id] ? `<button class="icon-btn" data-action="swap" data-id="${ex.id}" aria-label="Swap variation" title="Swap variation">⇄</button>` : ''}
       <button class="icon-btn" data-action="ex-menu" data-id="${ex.id}" aria-label="Details">⋯</button></div>
     ${stepper}
     ${timerBtn(ex)}
@@ -852,14 +1069,14 @@ function detailSheet(id) {
     <p class="lead">${ex.kind === 'compound' ? 'Compound' : 'Isolation'} · ${ex.load === 'bw' ? 'bodyweight' : `3×10 weight ${wLabel(ex.wHyp)}${ex.strength ? ` · 5×5 weight ${wLabel(ex.wStr)}` : ''}`}${best ? ` · est. 1RM ${wLabel(best)}` : ''}</p>
     <div class="coach ${ev.action === 'up' ? 'up' : ev.action === 'down' ? 'down' : ''}" style="margin:0 0 14px"><b>${esc(ev.title)}.</b> ${esc(ev.why)}</div>
     ${h.length ? `<table class="t"><tr><th>Date</th><th>Weight</th><th>Reps</th></tr>${h.slice(0, 8).map(s => `<tr><td>${new Date(s.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${s.w ? wLabel(s.w) : 'BW'}</td><td>${s.reps.join('/')}${s.m === 'str' ? ' <span class="tag">5×5</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="hint">No sessions logged yet.</p>'}
-    <div class="stack" style="margin-top:16px"><button class="btn" data-action="edit-ex" data-id="${id}">Edit exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`);
+    <div class="stack" style="margin-top:16px">${GROUP_OF[id] ? `<button class="btn" data-action="swap" data-id="${id}">⇄ Swap variation (barbell, dumbbell, machine…)</button>` : ''}<button class="btn" data-action="edit-ex" data-id="${id}">Edit exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`);
 }
 
 function editSheet(id) {
   const isNew = !id;
   const ex = isNew ? E({ id: uid(), name: '', wHyp: 10, kind: 'accessory' }) : findEx(id);
   const sel = (v, cur) => v === cur ? 'selected' : '';
-  openSheet(`<h2>${isNew ? 'Add exercise' : 'Edit exercise'}</h2><p class="lead">${isNew ? 'Added to ' + esc(curDay().name) + '.' : 'Weights are in ' + state.unit + '.'}</p>
+  openSheet(`${isNew ? '<button class="btn primary" data-action="library" style="margin-bottom:12px">📚 Choose from the exercise library</button>' : ''}<h2>${isNew ? 'Or create a custom one' : 'Edit exercise'}</h2><p class="lead">${isNew ? 'Added to ' + esc(curDay().name) + '.' : 'Weights are in ' + state.unit + '.'}</p>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(ex.name)}" autocomplete="off"></label>
     <div class="grid2">
       <label class="field"><span>Type</span><select id="f-kind"><option value="compound" ${sel('compound', ex.kind)}>Compound (can do 5×5)</option><option value="accessory" ${sel('accessory', ex.kind)}>Isolation / core</option></select></label>
@@ -878,6 +1095,7 @@ function editSheet(id) {
       <label class="field"><span>Do 5×5 on strength days</span><select id="f-str"><option value="1" ${sel('1', ex.strength ? '1' : '0')}>Yes</option><option value="0" ${sel('0', ex.strength ? '1' : '0')}>No</option></select></label>
     </div>
     <label class="field"><span>Show “/side” on barbell</span><select id="f-side"><option value="0" ${sel('0', ex.perSide ? '1' : '0')}>No</option><option value="1" ${sel('1', ex.perSide ? '1' : '0')}>Yes</option></select></label>
+    <label class="field"><span>Bar weight (0 = none)</span><input id="f-bar" inputmode="decimal" value="${ex.bar ? fmtW(ex.bar) : 0}"></label>
     <label class="field"><span>Note</span><input id="f-note" value="${esc(ex.note)}"></label>
     <div class="stack"><button class="btn primary" data-action="save-ex" data-id="${isNew ? '' : id}">Save</button>
     ${isNew ? '' : `<button class="btn danger" data-action="del-ex" data-id="${id}">Delete exercise</button>`}
@@ -891,7 +1109,7 @@ function saveEx(id) {
     name, kind: g('kind'), load: g('load'), sets: Math.min(10, Math.max(1, parseInt(g('sets')) || 3)), min, max,
     wHyp: fromDisp(parseNum(g('whyp')) ?? 0), wStr: fromDisp(parseNum(g('wstr')) ?? 0),
     inc: Math.max(0.25, fromDisp(parseNum(g('inc')) ?? 2.5)), strength: g('str') === '1' && g('kind') === 'compound',
-    perSide: g('side') === '1', note: $('#f-note').value.trim(),
+    perSide: g('side') === '1', note: $('#f-note').value.trim(), bar: Math.max(0, fromDisp(parseNum(g('bar')) || 0)),
   };
   if (id) Object.assign(findEx(id), o);
   else curDay().exercises.push(E(Object.assign({ id: uid() }, o)));
@@ -989,7 +1207,13 @@ document.addEventListener('click', e => {
     case 'review-apply': applyReview(); break;
     case 'ex-menu': case 'ex-detail': detailSheet(id); break;
     case 'edit-ex': editSheet(id); break;
-    case 'add-ex': editSheet(null); break;
+    case 'add-ex': librarySheet(); break;
+    case 'edit-new': editSheet(null); break;
+    case 'library': librarySheet(); break;
+    case 'lib-filter': librarySheet(t.dataset.g); break;
+    case 'lib-add': libAdd(t.dataset.to); break;
+    case 'swap': swapSheet(id); break;
+    case 'do-swap': doSwap(id, t.dataset.to); break;
     case 'save-ex': saveEx(id || null); break;
     case 'del-ex':
       if (confirm('Delete this exercise? Past workouts keep their history.')) {
