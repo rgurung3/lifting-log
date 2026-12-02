@@ -271,3 +271,12 @@ body[data-day=push]{--accent:#fb923c}
 .vchip:active{background:var(--card2)}
 .vchip.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .vchip.more{border-style:dashed}
+
+/* ───── done / fell short ───── */
+.markrow{display:flex;gap:8px;margin-top:10px}
+.markbtn{flex:2;height:50px;border-radius:14px;border:1px solid var(--line);background:var(--card2);font-weight:800;font-size:15px;touch-action:manipulation}
+.markbtn.short{flex:1}
+.markbtn:active{transform:scale(.98)}
+.markbtn.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.markbtn.short.on{background:var(--warn);color:#2a1d00;border-color:var(--warn)}
+.markrow + .hint{margin-top:8px}

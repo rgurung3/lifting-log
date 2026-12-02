@@ -97,7 +97,9 @@ function dex(ex) {
   const dr = draftFor(state.day);
   return (dr.ex[ex.id] ||= { w: ex[wkey(ex)], reps: [], effort: 'good' });
 }
-const draftLogged = dayId => Object.values((state.drafts[dayId] || { ex: {} }).ex).reduce((n, d) => n + d.reps.filter(r => r != null).length, 0);
+const draftLogged = dayId => Object.values((state.drafts[dayId] || { ex: {} }).ex).filter(d => d.reps.some(r => r != null)).length;
+const markOf = (d, sc) => !d || !d.reps.some(r => r != null) ? null : (d.mark || (d.reps.every(r => r != null && r >= sc.max) ? 'hit' : 'short'));
+const repsLabel = e => e.simple ? (e.reps.length && e.reps.every(r => r >= e.max) ? `✓ all ${e.sets}×${e.max}` : '✗ fell short') : e.reps.join(' / ');
 
 function hist(id, m) {
   return state.sessions
@@ -129,12 +131,13 @@ function evaluate(ex, m) {
     if (top && eff !== 'hard') return { action: 'info', title: 'Ready to progress', why: `You hit ${sc.max} on every set. Add reps, slow the tempo, or hold a weight.` };
     return { action: 'hold', title: 'Add reps', why: `Aim for ${sc.max} reps on every set.` };
   }
-  if (top && (eff !== 'hard' || prevTop)) {
+  const enough = l.simple ? (eff === 'easy' || (!!prevTop && eff !== 'hard')) : (eff !== 'hard' || prevTop);
+  if (top && enough) {
     const to = stepW(ex, l.w, +1);
     return { action: 'up', toKg: to, title: `Go up to ${wLabel(to)}`,
       why: eff === 'easy' ? `All ${sc.sets} sets hit ${sc.max} and it felt easy — time to add weight.` : prevTop ? `You’ve hit every rep two sessions in a row (2-for-2 rule).` : `All ${sc.sets} sets hit ${sc.max} reps without a grind.` };
   }
-  if (top) return { action: 'hold', title: 'Repeat once', why: 'You got every rep but it felt hard. Repeat this weight; if you hit it again, go up.' };
+  if (top) return { action: 'hold', title: 'Repeat once', why: eff === 'hard' ? 'You got every rep but it felt hard. Repeat this weight; if you hit it again, go up.' : 'Nice — you hit all your reps. Do the same weight once more and if it’s still solid I’ll suggest going up (2-for-2 rule). Felt easy? Mark it Easy to move up sooner.' };
   if (!inRange) {
     if (streak[1] && !isInRange(streak[1], { sets: streak[1].sets, min: streak[1].min, max: streak[1].max })) {
       const to = scaleW(l.w, 0.9);
@@ -841,10 +844,10 @@ function viewTrain() {
   let h = viewHero() + checkinBanner();
   h += `<div class="chips">${state.days.map(d => `<button class="chip ${d.id === day.id ? 'on' : ''}" data-action="day" data-id="${d.id}">${DAY_EMOJI[d.id] || ''} ${esc(d.name)}${draftLogged(d.id) ? ' •' : ''}</button>`).join('')}</div>`;
   h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
-  h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Log each set below, then tap the ⏱ timer to rest.'}</p>`;
+  h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap ⏱ to time your rest. When you finish an exercise, mark it done.'}</p>`;
   h += day.exercises.map(card).join('');
   h += `<div class="stack" style="margin-top:6px">
-    <button class="btn primary" data-action="finish" ${logged ? '' : 'disabled'}>Finish workout${logged ? ` · ${logged} sets` : ''}</button>
+    <button class="btn primary" data-action="finish" ${logged ? '' : 'disabled'}>Finish workout${logged ? ` · ${logged} exercise${logged === 1 ? '' : 's'} done` : ''}</button>
     ${logged ? `<button class="btn" data-action="clear-draft">Discard this workout</button>` : ''}
     <button class="btn" data-action="add-ex">+ Add exercise</button>
   </div>`;
@@ -859,7 +862,7 @@ function card(ex) {
   const reps = d ? d.reps : [];
   const nLogged = reps.filter(r => r != null).length;
   const last = hist(ex.id, m)[0];
-  const done = nLogged >= sc.sets;
+  const mk = markOf(d, sc), done = mk === 'hit';
   let tag = '';
   if (!bw && last && w > last.w + 0.01) tag = `<span class="tag up">↑ ${fmtW(w - last.w)}</span>`;
   else if (!bw && last && w < last.w - 0.01) tag = `<span class="tag down">↓ ${fmtW(last.w - w)}</span>`;
@@ -873,13 +876,7 @@ function card(ex) {
       <button class="val" data-action="wedit" data-id="${ex.id}"><b>${fmtW(w)} <span style="font-size:15px;color:var(--muted)">${state.unit}</span></b><small>${sub}</small></button>
       <button data-action="wstep" data-id="${ex.id}" data-dir="1" aria-label="Heavier">+</button></div>`;
   }
-  const sets = Array.from({ length: sc.sets }, (_, i) => {
-    const r = reps[i];
-    const cls = r == null ? 'empty' : r === 0 ? 'zero' : r < sc.min ? 'low' : 'ok';
-    return `<div class="setcol"><div class="set ${cls}${ui.pop === ex.id + ':' + i ? ' pop' : ''}" data-ex="${ex.id}" data-i="${i}" role="button" aria-label="Set ${i + 1}">${r == null ? `<span>${sc.max}</span>` : r}</div><small>Set ${i + 1}</small></div>`;
-  }).join('');
-
-  const lastLine = last ? `Last: ${bw ? '' : wLabel(last.w) + ' · '}${last.reps.join(' / ')}` : 'No history yet';
+  const lastLine = last ? `Last: ${bw ? '' : wLabel(last.w) + ' · '}${repsLabel(last)}` : 'No history yet';
   let coach = '';
   if (!nLogged && last && !bw) {
     const ev = evaluate(ex, m);
@@ -895,8 +892,7 @@ function card(ex) {
     ${ex.calib && !bw ? '<div class="coach" style="margin:10px 0 0">🎯 <b>Finding your weight.</b> Use +/− until the last rep of each set feels hard but doable (about 2 reps left). I’ll learn from today.</div>' : ''}
     ${stepper}
     ${timerBtn(ex)}
-    <div class="cap">Sets — tap each one when done · tap again for fewer reps · hold for +1</div>
-    <div class="sets">${sets}</div>
+    <div class="markrow"><button class="markbtn ${mk === 'hit' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="hit" aria-pressed="${mk === 'hit'}">${mk === 'hit' ? '✓ Done' : 'Mark done'} · all ${sc.sets} × ${sc.max}</button><button class="markbtn short ${mk === 'short' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="short" aria-pressed="${mk === 'short'}">Fell short</button></div>
     <div class="hint">${esc(lastLine)}</div>
     ${effort}${coach}
   </section>`;
@@ -937,7 +933,7 @@ function viewHistory() {
     const vol = s.ex.reduce((n, e) => n + e.reps.reduce((a, r) => a + r * e.w, 0), 0);
     return `<details class="hist"><summary><div class="row between"><div><div class="name">${esc(s.dayName)} <span class="tag">${s.mode === 'str' ? '5×5' : '3×10'}</span></div>
       <div class="sub">${fmtDate(s.date)} · ${s.ex.length} exercises · ${sets} sets${vol ? ` · ${Math.round(toDisp(vol)).toLocaleString()} ${state.unit} volume` : ''}</div></div><span class="sub">▾</span></div></summary>
-      <table class="t"><tr><th>Exercise</th><th>Weight</th><th>Reps</th></tr>${s.ex.map(e => `<tr><td>${esc(e.name)}${e.pr ? ' 🏆' : ''}</td><td>${e.w ? wLabel(e.w) : 'BW'}</td><td>${e.reps.join(' / ')}</td></tr>`).join('')}</table>
+      <table class="t"><tr><th>Exercise</th><th>Weight</th><th>Reps</th></tr>${s.ex.map(e => `<tr><td>${esc(e.name)}${e.pr ? ' 🏆' : ''}</td><td>${e.w ? wLabel(e.w) : 'BW'}</td><td>${repsLabel(e)}</td></tr>`).join('')}</table>
       <div style="padding:10px 0 14px"><button class="btn sm danger" data-action="del-session" data-id="${s.id}">Delete workout</button></div></details>`;
   }).join('');
 }
@@ -950,10 +946,6 @@ function viewMore() {
   <div class="h2">Check-in</div>
   <button class="btn" data-action="checkin">Run a progress check-in</button>
   <p class="hint" style="margin:8px 4px">${state.lastCheckin ? 'Last: ' + fmtDate(state.lastCheckin) + '. ' : ''}I’ll prompt you about once a month.</p>
-
-  <div class="h2">Preferences</div>
-  <div class="card row between"><div><div class="name" style="font-size:16px">Auto-start rest timer</div><div class="sub">Starts after each set you log. You can always tap ⏱ yourself.</div></div>
-    <div class="seg"><button data-action="autorest-toggle" data-v="1" class="${state.autoRest ? 'on' : ''}">On</button><button data-action="autorest-toggle" data-v="0" class="${!state.autoRest ? 'on' : ''}">Off</button></div></div>
 
   <div class="h2">AI coach</div>
   <div class="card"><div class="name" style="font-size:16px">Coach passcode</div><div class="sub" style="margin-bottom:10px">Only needed if you set <b>ASK_PASSCODE</b> in Vercel (recommended, so strangers can’t spend your credits).</div>
@@ -1033,48 +1025,27 @@ function paintTimer() {
 async function keepAwake() { try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Object.keys(state.drafts).some(draftLogged)) keepAwake(); });
 
-/* ───────────────────────── set logging (tap / hold) ───────────────────────── */
-function tapSet(el) {
-  const ex = findEx(el.dataset.ex); if (!ex) return;
-  const i = +el.dataset.i, m = emode(ex), sc = scheme(ex, m), d = dex(ex), dr = draftFor(state.day);
-  const cur = d.reps[i];
-  if (cur == null) {
-    d.reps[i] = sc.max; ui.pop = ex.id + ':' + i; if (!dr.started) dr.started = new Date().toISOString();
-    if (state.autoRest) timerStart(ex); keepAwake();
-    try { navigator.vibrate && navigator.vibrate(10); } catch (e) { }
-  } else if (cur > 0) d.reps[i] = cur - 1;
-  else d.reps[i] = null;
-  for (let k = 0; k < sc.sets; k++) if (d.reps[k] === undefined) d.reps[k] = null;
-  save(); render();
-}
-function bumpSet(el) {
-  const ex = findEx(el.dataset.ex); if (!ex) return;
-  const i = +el.dataset.i, sc = scheme(ex, emode(ex)), d = dex(ex), dr = draftFor(state.day);
-  d.reps[i] = d.reps[i] == null ? sc.max : Math.min(99, d.reps[i] + 1);
-  for (let k = 0; k < sc.sets; k++) if (d.reps[k] === undefined) d.reps[k] = null;
-  if (!dr.started) dr.started = new Date().toISOString();
-  save(); render();
-}
+/* ───────────────────────── rest timer gestures (tap / hold) ───────────────────────── */
 (() => {
   const view = $('#view'); let press = null;
   view.addEventListener('pointerdown', e => {
-    const s = e.target.closest('.set, .timer'); if (!s) return;
-    const isTimer = s.classList.contains('timer');
+    const s = e.target.closest('.timer'); if (!s) return;
+    const isTimer = true;
     press = { el: s, timer: isTimer, long: false, x: e.clientX, y: e.clientY };
     press.t = setTimeout(() => {
       if (!press) return; press.long = true;
       try { navigator.vibrate && navigator.vibrate(15); } catch (x) { }
-      if (press.timer) { timerReset(); toast('Timer reset'); } else bumpSet(press.el);
+      timerReset(); toast('Timer reset');
     }, isTimer ? 600 : 450);
   });
   view.addEventListener('pointerup', () => {
     if (!press) return; clearTimeout(press.t); const p = press; press = null;
     if (p.long) return;
-    if (p.timer) timerTap(p.el.dataset.timer); else tapSet(p.el);
+    timerTap(p.el.dataset.timer);
   });
   view.addEventListener('pointercancel', () => { if (press) { clearTimeout(press.t); press = null; } });
   view.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.t); press = null; } });
-  view.addEventListener('contextmenu', e => { if (e.target.closest('.set, .timer')) e.preventDefault(); });
+  view.addEventListener('contextmenu', e => { if (e.target.closest('.timer')) e.preventDefault(); });
 })();
 
 /* ───────────────────────── finish workout → review ───────────────────────── */
@@ -1091,7 +1062,7 @@ function finishWorkout() {
     const w = ex.load === 'bw' ? 0 : d.w;
     const prev = hist(ex.id).reduce((b, s) => Math.max(b, bestE1(s.w, s.reps)), 0);
     const pr = w > 0 && prev > 0 && bestE1(w, reps) > prev * 1.001;
-    items.push({ ex, d, rec: { id: ex.id, name: ex.name, w, reps, effort: d.effort || 'good', m, sets: sc.sets, min: sc.min, max: sc.max, pr: pr || undefined } });
+    items.push({ ex, d, rec: { id: ex.id, name: ex.name, w, reps, effort: d.effort || 'good', m, sets: sc.sets, min: sc.min, max: sc.max, pr: pr || undefined, simple: d.simple || undefined } });
   }
   if (!items.length) return toast('Log at least one set first');
   const low = lowDay(), before = weekCount();
@@ -1107,7 +1078,7 @@ function finishWorkout() {
   const actionable = recs.filter(r => r.rec.action === 'up' || r.rec.action === 'down');
   const cheer = CHEERS[state.sessions.length % CHEERS.length] + (state.name ? ', ' + esc(state.name) : '') + '!';
   ui.pending = recs;
-  openSheet(`<h2>${cheer} 🎉</h2><p class="lead">${items.length} exercise${items.length === 1 ? '' : 's'} · ${sets} set${sets === 1 ? '' : 's'} logged.</p>
+  openSheet(`<h2>${cheer} 🎉</h2><p class="lead">${items.length} exercise${items.length === 1 ? '' : 's'} logged.</p>
     ${prs.length ? `<div class="coach up" style="margin:0 0 10px">🏆 <b>New PR${prs.length > 1 ? 's' : ''}:</b> ${esc(prs.join(', '))}</div>` : ''}
     ${goalHit ? `<div class="coach up" style="margin:0 0 10px">🔥 <b>Weekly goal hit</b> — ${after}/${state.goalDays} workouts this week!</div>` : ''}
     ${low ? `<div class="coach warn" style="margin:0 0 10px">Low-energy day, so I’ve left weight increases unticked. Tick them if you disagree.</div>` : ''}
@@ -1146,7 +1117,7 @@ function detailSheet(id) {
   openSheet(`<h2>${esc(ex.name)}</h2>
     <p class="lead">${ex.kind === 'compound' ? 'Compound' : 'Isolation'} · ${ex.load === 'bw' ? 'bodyweight' : `3×10 weight ${wLabel(ex.wHyp)}${ex.strength ? ` · 5×5 weight ${wLabel(ex.wStr)}` : ''}`}${best ? ` · est. 1RM ${wLabel(best)}` : ''}</p>
     <div class="coach ${ev.action === 'up' ? 'up' : ev.action === 'down' ? 'down' : ''}" style="margin:0 0 14px"><b>${esc(ev.title)}.</b> ${esc(ev.why)}</div>
-    ${h.length ? `<table class="t"><tr><th>Date</th><th>Weight</th><th>Reps</th></tr>${h.slice(0, 8).map(s => `<tr><td>${new Date(s.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${s.w ? wLabel(s.w) : 'BW'}</td><td>${s.reps.join('/')}${s.m === 'str' ? ' <span class="tag">5×5</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="hint">No sessions logged yet.</p>'}
+    ${h.length ? `<table class="t"><tr><th>Date</th><th>Weight</th><th>Reps</th></tr>${h.slice(0, 8).map(s => `<tr><td>${new Date(s.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${s.w ? wLabel(s.w) : 'BW'}</td><td>${repsLabel(s)}${s.m === 'str' ? ' <span class="tag">5×5</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="hint">No sessions logged yet.</p>'}
     <div class="stack" style="margin-top:16px">${GROUP_OF[id] ? `<button class="btn" data-action="swap" data-id="${id}">⇄ Swap variation (barbell, dumbbell, machine…)</button>` : ''}<button class="btn" data-action="edit-ex" data-id="${id}">Edit exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`);
 }
 
@@ -1270,7 +1241,7 @@ document.addEventListener('click', e => {
     case 'day': state.day = id; save(); render(); break;
     case 'mode': {
       if (state.mode === t.dataset.mode) break;
-      if (Object.keys(state.drafts).some(draftLogged)) { toast('Finish or discard your current workout first'); break; }
+      if (Object.keys(state.drafts).some(draftLogged) && !confirm('Switching clears what you’ve marked done in this workout. Switch anyway?')) break;
       state.mode = t.dataset.mode; state.drafts = {}; save(); render(); break;
     }
     case 'wstep': { const ex = findEx(id), d = dex(ex); d.w = stepW(ex, d.w, +t.dataset.dir); save(); render(); break; }
@@ -1306,7 +1277,17 @@ document.addEventListener('click', e => {
     case 'rest-skip': timerReset(); break;
     case 'rest-add': if (rest && !rest.done) { if (rest.running) rest.end += 30000; else rest.left += 30; rest.total += 30; paintTimer(); } break;
     case 'rest-pause': if (rest) timerTap(rest.id); break;
-    case 'autorest-toggle': state.autoRest = t.dataset.v === '1'; save(); render(); break;
+    case 'mark': {
+      const ex = findEx(id); if (!ex) break;
+      const sc = scheme(ex, emode(ex)), d = dex(ex), dr = draftFor(state.day), want = t.dataset.v;
+      if (markOf(d, sc) === want) { d.reps = []; d.mark = null; d.simple = false; }
+      else {
+        d.mark = want; d.simple = true; d.reps = Array(sc.sets).fill(want === 'hit' ? sc.max : Math.max(0, sc.min - 1));
+        if (!dr.started) dr.started = new Date().toISOString();
+        try { navigator.vibrate && navigator.vibrate(10); } catch (e) { } keepAwake();
+      }
+      save(); render(); break;
+    }
     case 'ask-fact': openChat(dailyFact(), 'fact'); break;
     case 'ask-free': openChat('', 'free'); break;
     case 'chat-sugg': sendChat(t.dataset.q); break;
@@ -1344,7 +1325,7 @@ document.addEventListener('click', e => {
       if (k === 'goday') { state.day = v; ui.tab = 'train'; }
       else if (k === 'tab') ui.tab = v;
       else if (k === 'mode') {
-        if (Object.keys(state.drafts).some(draftLogged)) { toast('Finish or discard your current workout first'); break; }
+        if (Object.keys(state.drafts).some(draftLogged) && !confirm('Switching clears what you’ve marked done in this workout. Switch anyway?')) break;
         state.mode = v; state.drafts = {}; ui.tab = 'train';
       }
       save(); window.scrollTo(0, 0); render(); break;
