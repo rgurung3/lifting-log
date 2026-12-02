@@ -846,6 +846,7 @@ function viewTrain() {
   h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
   h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap ⏱ to time your rest. When you finish an exercise, mark it done.'}</p>`;
   h += day.exercises.map(card).join('');
+  h += noteCard(day, dr);
   h += `<div class="stack" style="margin-top:6px">
     <button class="btn primary" data-action="finish" ${logged ? '' : 'disabled'}>Finish workout${logged ? ` · ${logged} exercise${logged === 1 ? '' : 's'} done` : ''}</button>
     ${logged ? `<button class="btn" data-action="clear-draft">Discard this workout</button>` : ''}
@@ -854,6 +855,16 @@ function viewTrain() {
   return h;
 }
 
+function noteCard(day, dr) {
+  const missed = day.exercises.filter(e => !markOf(((dr && dr.ex) || {})[e.id], scheme(e, emode(e)))).map(e => e.name);
+  const logged = draftLogged(day.id);
+  const chips = [['Felt strong 💪'], ['Low energy 😴'], ['Short on time ⏱'], ['Joint niggle 🩹']];
+  if (logged && missed.length) chips.unshift([`Didn’t get to: ${missed.length > 3 ? missed.slice(0, 3).join(', ') + ' +' + (missed.length - 3) + ' more' : missed.join(', ')}`]);
+  return `<section class="card note-card"><div class="name" style="font-size:16px">📝 Workout notes</div>
+    <div class="sub" style="margin-bottom:8px">Anything worth remembering? Skipped something, felt off, a niggle…</div>
+    <textarea id="wnote" rows="3" maxlength="600" placeholder="e.g. Ran out of time — didn’t get to shoulders">${esc((dr && dr.note) || '')}</textarea>
+    <div class="chips wrap" style="padding:8px 0 0">${chips.map(([t]) => `<button class="chip small" data-action="note-add" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></section>`;
+}
 function card(ex) {
   const m = emode(ex), sc = scheme(ex, m);
   const d = (draftFor(state.day).ex)[ex.id];
@@ -929,12 +940,14 @@ function viewProgress() {
 function viewHistory() {
   if (!state.sessions.length) return `<div class="empty">No workouts yet.<br>Finish one on the Train tab and it appears here.</div>`;
   return state.sessions.slice().reverse().map(s => {
+    const simple = s.ex.every(e => e.simple);
     const sets = s.ex.reduce((n, e) => n + e.reps.filter(r => r > 0).length, 0);
     const vol = s.ex.reduce((n, e) => n + e.reps.reduce((a, r) => a + r * e.w, 0), 0);
     return `<details class="hist"><summary><div class="row between"><div><div class="name">${esc(s.dayName)} <span class="tag">${s.mode === 'str' ? '5×5' : '3×10'}</span></div>
-      <div class="sub">${fmtDate(s.date)} · ${s.ex.length} exercises · ${sets} sets${vol ? ` · ${Math.round(toDisp(vol)).toLocaleString()} ${state.unit} volume` : ''}</div></div><span class="sub">▾</span></div></summary>
+      <div class="sub">${fmtDate(s.date)} · ${s.ex.length} exercise${s.ex.length === 1 ? '' : 's'}${simple ? '' : ` · ${sets} sets`}${!simple && vol ? ` · ${Math.round(toDisp(vol)).toLocaleString()} ${state.unit} volume` : ''}${s.note ? ' · 📝' : ''}</div>${s.note ? `<div class="sub hnote">${esc(s.note)}</div>` : ''}</div><span class="sub">▾</span></div></summary>
       <table class="t"><tr><th>Exercise</th><th>Weight</th><th>Reps</th></tr>${s.ex.map(e => `<tr><td>${esc(e.name)}${e.pr ? ' 🏆' : ''}</td><td>${e.w ? wLabel(e.w) : 'BW'}</td><td>${repsLabel(e)}</td></tr>`).join('')}</table>
-      <div style="padding:10px 0 14px"><button class="btn sm danger" data-action="del-session" data-id="${s.id}">Delete workout</button></div></details>`;
+      ${s.note ? `<div class="note-show">📝 ${esc(s.note)}</div>` : ''}
+      <div class="row" style="padding:10px 0 14px;gap:8px"><button class="btn sm" data-action="edit-note" data-id="${s.id}">${s.note ? 'Edit note' : '📝 Add note'}</button><button class="btn sm danger" data-action="del-session" data-id="${s.id}">Delete workout</button></div></details>`;
   }).join('');
 }
 const fmtDate = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -1066,7 +1079,8 @@ function finishWorkout() {
   }
   if (!items.length) return toast('Log at least one set first');
   const low = lowDay(), before = weekCount();
-  state.sessions.push({ id: uid(), date: new Date().toISOString(), day: day.id, dayName: day.name, mode: state.mode, ex: items.map(i => i.rec) });
+  const note = ((dr && dr.note) || '').trim();
+  state.sessions.push({ id: uid(), date: new Date().toISOString(), day: day.id, dayName: day.name, mode: state.mode, ex: items.map(i => i.rec), note: note || undefined });
   items.forEach(i => { if (i.ex.load !== 'bw') i.ex[i.rec.m === 'str' ? 'wStr' : 'wHyp'] = i.d.w; delete i.ex.calib; });
   delete state.drafts[day.id];
   save();
@@ -1213,6 +1227,12 @@ function checkinResults() {
 }
 
 /* ───────────────────────── backup ───────────────────────── */
+function noteSheet(id) {
+  const sess = state.sessions.find(x => x.id === id); if (!sess) return;
+  openSheet(`<h2>📝 Note</h2><p class="lead">${esc(sess.dayName)} · ${fmtDate(sess.date)}</p>
+    <textarea id="enote" class="note-area" rows="5" maxlength="600" placeholder="e.g. Skipped shoulders — ran out of time">${esc(sess.note || '')}</textarea>
+    <div class="stack" style="margin-top:12px"><button class="btn primary" data-action="save-note" data-id="${id}">Save note</button><button class="btn" data-action="sheet-close">Cancel</button></div>`);
+}
 function exportData() {
   const blob = new Blob([JSON.stringify(state, (k, v) => k === 'askKey' ? undefined : v, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -1252,7 +1272,7 @@ document.addEventListener('click', e => {
     }
     case 'effort': dex(findEx(id)).effort = t.dataset.v; save(); render(); break;
     case 'finish': finishWorkout(); break;
-    case 'clear-draft': if (confirm('Discard the sets you’ve logged in this workout?')) { delete state.drafts[state.day]; save(); render(); } break;
+    case 'clear-draft': if (confirm('Discard this workout, including what you’ve marked and any note?')) { delete state.drafts[state.day]; save(); render(); } break;
     case 'review-apply': applyReview(); break;
     case 'ex-menu': case 'ex-detail': detailSheet(id); break;
     case 'edit-ex': editSheet(id); break;
@@ -1334,11 +1354,19 @@ document.addEventListener('click', e => {
     case 'ob-days': state.goalDays = +t.dataset.v; { const nm = $('#ob-name'); if (nm) state.name = nm.value.trim(); } save(); onboardSheet(); break;
     case 'ob-save': { const nm = $('#ob-name'); if (nm) state.name = nm.value.trim(); state.onboarded = true; save(); closeSheet(); render(); toast(state.name ? `Nice to meet you, ${state.name}!` : 'Saved'); break; }
     case 'ob-skip': state.onboarded = true; save(); closeSheet(); break;
+    case 'note-add': {
+      const ta = $('#wnote'); if (!ta) break;
+      const add = t.dataset.t; ta.value = ta.value.trim() ? ta.value.trim() + '\n' + add : add;
+      draftFor(state.day).note = ta.value; save(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); break;
+    }
+    case 'edit-note': noteSheet(id); break;
+    case 'save-note': { const sess = state.sessions.find(x => x.id === id); if (sess) { const v = $('#enote').value.trim(); if (v) sess.note = v; else delete sess.note; save(); closeSheet(); render(); toast(v ? 'Note saved' : 'Note removed'); } break; }
     case 'export': exportData(); break;
     case 'import': $('#import-file').click(); break;
     case 'reset': if (confirm('Erase ALL workouts and settings on this device?') && confirm('Really erase everything? This cannot be undone.')) { state = defaults(); save(); render(); toast('Reset'); } break;
   }
 });
+document.addEventListener('input', e => { if (e.target.id === 'wnote') { draftFor(state.day).note = e.target.value; save(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
   if (e.key === 'Enter' && e.target.id === 'wv') { const b = document.querySelector('[data-action=wsave]'); b && b.click(); }
