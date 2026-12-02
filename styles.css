@@ -263,3 +263,11 @@ body[data-day=push]{--accent:#fb923c}
 #chat-pass{margin-bottom:8px}
 #chat-pass input{flex:1;min-width:0}
 [hidden]{display:none !important}
+
+/* ───── equipment chips ───── */
+.vchips{display:flex;gap:6px;overflow-x:auto;margin:10px -2px 2px;padding:0 2px 2px;scrollbar-width:none}
+.vchips::-webkit-scrollbar{display:none}
+.vchip{flex:0 0 auto;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:13.5px;font-weight:700;color:var(--muted)}
+.vchip:active{background:var(--card2)}
+.vchip.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.vchip.more{border-style:dashed}

@@ -339,17 +339,96 @@ function swapSheet(id) {
     <p class="hint" style="margin:10px 4px">Start weights are estimates based on your current lift — begin lighter and adjust with the +/− buttons.</p>
     <div class="stack"><button class="btn" data-action="sheet-close">Cancel</button></div>`);
 }
-function doSwap(oldId, toId) {
+// Quick equipment chips shown on the card: [variant id, short label]
+const QUICK = {
+  hpress: [['dbbench', 'Dumbbell'], ['bbbench', 'Barbell'], ['machchest', 'Machine'], ['pushup', 'Bodyweight']],
+  ipress: [['incline', 'Dumbbell'], ['bbincline', 'Barbell'], ['machincline', 'Machine']],
+  ohp: [['shoulder', 'Dumbbell'], ['bbohp', 'Barbell'], ['machshoulder', 'Machine']],
+  squat: [['squat', 'Barbell'], ['goblet', 'Goblet'], ['legpress', 'Leg press'], ['smithsq', 'Smith']],
+  thrust: [['hipthrust', 'Barbell'], ['dbthrust', 'Dumbbell'], ['machthrust', 'Machine'], ['glutebridge', 'Bodyweight']],
+  split: [['bss', 'Dumbbell'], ['bbbss', 'Barbell'], ['smithsplit', 'Smith'], ['revlunge', 'Lunge']],
+  hinge: [['rdl', 'Dumbbell'], ['bbrdl', 'Barbell'], ['slrdl', 'Single-leg']],
+  calf: [['calf', 'Dumbbell'], ['machcalf', 'Machine'], ['seatedcalf', 'Seated'], ['slcalf', 'Bodyweight']],
+  legcurl: [['hamcurl', 'Machine'], ['lyingcurl', 'Lying'], ['seatedcurl', 'Seated'], ['nordic', 'Nordic']],
+  adduct: [['addabd', 'Both'], ['adductor', 'Adductor'], ['abductor', 'Abductor'], ['cableabd', 'Cable']],
+  pallof: [['pallof', 'Cable'], ['bandpallof', 'Band'], ['woodchop', 'Woodchop'], ['plank', 'Plank']],
+  abs: [['crunch', 'Bodyweight'], ['cablecrunch', 'Cable'], ['hangraise', 'Hanging']],
+  core: [['deadbug', 'Dead bug'], ['birddog', 'Bird dog'], ['hollow', 'Hollow'], ['rollout', 'Rollout']],
+  vpull: [['latpd', 'Wide'], ['neutralpd', 'Neutral'], ['vbarpd', 'Close'], ['pullup', 'Pull-up']],
+  row: [['latrow', 'Cable'], ['chestrow', 'Machine'], ['bbrow', 'Barbell'], ['sarow', 'Dumbbell']],
+  reardelt: [['rear', 'Machine'], ['dbrear', 'Dumbbell'], ['cablerear', 'Cable']],
+  facepull: [['facepull', 'Cable'], ['bandfp', 'Band']],
+  biceps: [['bbcurl', 'Barbell'], ['ezcurl', 'EZ bar'], ['dbcurl', 'Dumbbell'], ['cablecurl', 'Cable'], ['hammer', 'Hammer'], ['crosshammer', 'Cross-body'], ['ropehammer', 'Rope']],
+  triceps: [['ohtri', 'Overhead DB'], ['ohcable', 'Overhead cable'], ['pushdown', 'Rope'], ['barpushdown', 'Bar'], ['skull', 'Skull crusher'], ['cgbench', 'Close-grip'], ['dips', 'Dips']],
+  lateral: [['lateral', 'Dumbbell'], ['cablelat', 'Cable'], ['machlat', 'Machine']],
+};
+function variantChips(ex) {
+  const gid = GROUP_OF[ex.id]; if (!gid) return '';
+  const quick = (QUICK[gid] || []).filter(([id]) => id === ex.id || !inProgram(id));
+  const list = quick.some(([id]) => id === ex.id) ? quick : [[ex.id, eqOf(ex) || 'Current'], ...quick];
+  const shown = list.filter(([id]) => id !== ex.id).length, total = swapOptions(ex.id).length;
+  if (!shown && !total) return '';
+  return `<div class="vchips" role="group" aria-label="Equipment for ${esc(ex.name)}">${list.map(([id, l]) => id === ex.id
+    ? `<button class="vchip on" aria-pressed="true">✓ ${esc(l)}</button>`
+    : `<button class="vchip" data-action="vchip" data-id="${ex.id}" data-to="${id}" aria-pressed="false">${esc(l)}</button>`).join('')}${total > shown ? `<button class="vchip more" data-action="swap" data-id="${ex.id}">More ›</button>` : ''}</div>`;
+}
+
+function hasLoggedSets(id) {
+  const dr = state.drafts[(state.days.find(d => d.exercises.some(e => e.id === id)) || {}).id];
+  return !!(dr && dr.ex[id] && dr.ex[id].reps.some(r => r != null));
+}
+function chooseVariant(oldId, toId) {                // tapped a chip / a row in the swap list
+  if (hasLoggedSets(oldId)) return toast('Clear this exercise’s logged sets first');
+  if (state.shelf[toId]) return doSwap(oldId, toId);  // used before: restore its weights
+  setupSheet('swap', oldId, toId);
+}
+function applyWeight(f, w) {                          // user-chosen working weight for the current mode
+  if (f.load === 'bw') return;
+  if (state.mode === 'str' && f.strength) { f.wStr = w; f.wHyp = roundW(w / 1.15); }
+  else { f.wHyp = w; if (f.strength) f.wStr = Math.max(roundW(w * 1.15), w); }
+}
+function setupSheet(kind, oldId, toId) {
+  const spec = SPEC[toId], src = kind === 'swap' ? findEx(oldId) : allEx().find(e => GROUP_OF[e.id] === GROUP_OF[toId] && e.load !== 'bw');
+  if (spec.load === 'bw') return kind === 'swap' ? doSwap(oldId, toId, {}) : doAdd(toId, {});
+  const key = (state.mode === 'str' && spec.strength) ? 'wStr' : 'wHyp';
+  const w = startFor(spec, src)[key], light = Math.max(roundW(w * 0.65), spec.bar || 0);
+  ui.setup = { kind, oldId, toId, light };
+  openSheet(`<h2>${esc(spec.name)}</h2>
+    <p class="lead">${esc(spec.eq)} · what weight should I start at${spec.load === 'hand' ? ' (per hand)' : ''}${spec.bar ? ` — total including the ${fmtW(spec.bar)} ${state.unit} bar` : ''}?</p>
+    <p class="hint" style="margin:-6px 2px 4px">${src ? `Estimated from your ${esc(src.name)}: <b>${wLabel(w)}</b>. ` : ''}Estimates can be off — type your own number, or start light and find it.</p>
+    <input id="sw" class="big-input" inputmode="decimal" value="${fmtW(w)}" aria-label="Starting weight in ${state.unit}">
+    <div class="stack"><button class="btn primary" data-action="setup-go">Start with this weight</button>
+    <button class="btn" data-action="setup-light">I don’t remember — start light (${wLabel(light)})</button>
+    <button class="btn" data-action="sheet-close">Cancel</button></div>`);
+}
+function setupGo(light) {
+  const s = ui.setup; if (!s) return;
+  let w = light ? s.light : fromDisp(parseNum($('#sw').value) ?? NaN);
+  if (!(w >= 0)) return toast('Enter a number');
+  if (!light) w = Math.max(0, w);
+  const opts = { w, calib: light };
+  if (s.kind === 'swap') doSwap(s.oldId, s.toId, opts); else doAdd(s.toId, opts);
+}
+function doSwap(oldId, toId, opts = {}) {
   const day = state.days.find(d => d.exercises.some(e => e.id === oldId)); if (!day) return;
   const idx = day.exercises.findIndex(e => e.id === oldId), old = day.exercises[idx], spec = SPEC[toId]; if (!spec) return;
+  if (hasLoggedSets(oldId)) return toast('Clear this exercise’s logged sets first');
   const dr = state.drafts[day.id];
-  if (dr && dr.ex[oldId] && dr.ex[oldId].reps.some(r => r != null)) return toast('Clear this exercise’s logged sets first');
-  const fresh = state.shelf[toId] || buildFromSpec(spec, old);
+  let fresh = state.shelf[toId];
+  if (!fresh) { fresh = buildFromSpec(spec, old); if (opts.w != null) applyWeight(fresh, opts.w); if (opts.calib) fresh.calib = true; }
   delete state.shelf[toId]; state.shelf[old.id] = old;
   day.exercises[idx] = fresh;
   if (dr) delete dr.ex[oldId];
   if (rest && rest.id === oldId) timerReset();
-  save(); closeSheet(); render(); toast(`Swapped to ${fresh.name}`);
+  save(); closeSheet(); render(); toast(`Switched to ${fresh.name}`);
+}
+function doAdd(toId, opts = {}) {
+  const spec = SPEC[toId]; if (!spec || inProgram(toId)) return;
+  const sib = allEx().find(e => GROUP_OF[e.id] === GROUP_OF[toId] && e.load !== 'bw');
+  let ex = state.shelf[toId];
+  if (!ex) { ex = buildFromSpec(spec, sib); if (opts.w != null) applyWeight(ex, opts.w); if (opts.calib) ex.calib = true; }
+  delete state.shelf[toId];
+  curDay().exercises.push(ex); save(); closeSheet(); render(); toast(`Added ${ex.name}`);
 }
 function librarySheet(filter = 'all') {
   const rows = GROUPS.filter(g => filter === 'all' || g.id === filter).flatMap(g => g.variants.filter(v => !inProgram(v.id)).map(v => ({ g, v })));
@@ -360,10 +439,8 @@ function librarySheet(filter = 'all') {
 }
 function libAdd(toId) {
   const spec = SPEC[toId]; if (!spec || inProgram(toId)) return;
-  const sib = allEx().find(e => GROUP_OF[e.id] === GROUP_OF[toId] && e.load !== 'bw');
-  const ex = state.shelf[toId] || buildFromSpec(spec, sib);
-  delete state.shelf[toId];
-  curDay().exercises.push(ex); save(); closeSheet(); render(); toast(`Added ${ex.name}`);
+  if (state.shelf[toId]) return doAdd(toId);
+  setupSheet('add', null, toId);
 }
 
 /* ───────────────────────── personality: quotes, facts, coach ───────────────────────── */
@@ -813,8 +890,9 @@ function card(ex) {
   return `<section class="card ${done ? 'done' : ''}">
     <div class="row between"><div class="grow"><div class="name">${esc(ex.name)}${newTag}${tag}</div>
       <div class="sub">${rangeLabel(sc)}${eqOf(ex) ? ' · ' + esc(eqOf(ex)) : ''}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
-      ${(swapOptions(ex.id).length || Object.keys(state.shelf).some(k => GROUP_OF[k] === GROUP_OF[ex.id])) && GROUP_OF[ex.id] ? `<button class="icon-btn" data-action="swap" data-id="${ex.id}" aria-label="Swap variation" title="Swap variation">⇄</button>` : ''}
       <button class="icon-btn" data-action="ex-menu" data-id="${ex.id}" aria-label="Details">⋯</button></div>
+    ${variantChips(ex)}
+    ${ex.calib && !bw ? '<div class="coach" style="margin:10px 0 0">🎯 <b>Finding your weight.</b> Use +/− until the last rep of each set feels hard but doable (about 2 reps left). I’ll learn from today.</div>' : ''}
     ${stepper}
     ${timerBtn(ex)}
     <div class="cap">Sets — tap each one when done · tap again for fewer reps · hold for +1</div>
@@ -1018,7 +1096,7 @@ function finishWorkout() {
   if (!items.length) return toast('Log at least one set first');
   const low = lowDay(), before = weekCount();
   state.sessions.push({ id: uid(), date: new Date().toISOString(), day: day.id, dayName: day.name, mode: state.mode, ex: items.map(i => i.rec) });
-  items.forEach(i => { if (i.ex.load !== 'bw') i.ex[i.rec.m === 'str' ? 'wStr' : 'wHyp'] = i.d.w; });
+  items.forEach(i => { if (i.ex.load !== 'bw') i.ex[i.rec.m === 'str' ? 'wStr' : 'wHyp'] = i.d.w; delete i.ex.calib; });
   delete state.drafts[day.id];
   save();
 
@@ -1213,7 +1291,9 @@ document.addEventListener('click', e => {
     case 'lib-filter': librarySheet(t.dataset.g); break;
     case 'lib-add': libAdd(t.dataset.to); break;
     case 'swap': swapSheet(id); break;
-    case 'do-swap': doSwap(id, t.dataset.to); break;
+    case 'do-swap': case 'vchip': chooseVariant(id, t.dataset.to); break;
+    case 'setup-go': setupGo(false); break;
+    case 'setup-light': setupGo(true); break;
     case 'save-ex': saveEx(id || null); break;
     case 'del-ex':
       if (confirm('Delete this exercise? Past workouts keep their history.')) {
