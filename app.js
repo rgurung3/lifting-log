@@ -21,7 +21,7 @@ const E = o => {
 
 function defaults() {
   return {
-    v: 1, unit: 'kg', mode: 'hyp', day: 'legs', rest: true,
+    v: 1, unit: 'kg', mode: 'hyp', day: 'legs', rest: true, autoRest: false, askKey: '', qlist: [],
     days: [
       { id: 'legs', name: 'Legs & Core', exercises: [
         E({ id: 'squat', name: 'Squat', kind: 'compound', perSide: true, strength: true, wHyp: 25, wStr: 35, inc: 2.5 }),
@@ -60,7 +60,7 @@ function defaults() {
 }
 
 let state = load();
-const ui = { tab: 'train', factOffset: 0, pop: null, editFeel: false };
+const ui = { tab: 'train', factOffset: 0, pop: null, editFeel: false, qIndex: 0, qOffset: 0, story: null, quotes: [], chat: null };
 
 function load() {
   try {
@@ -151,34 +151,66 @@ function evaluate(ex, m) {
 }
 
 /* ───────────────────────── personality: quotes, facts, coach ───────────────────────── */
-// Quotes rotate weekly. Where the true author isn't well established I credit "Unknown" / "Proverb".
-const QUOTES = [
-  ['We are what we repeatedly do. Excellence, then, is not an act, but a habit.', 'Will Durant'],
-  ['It does not matter how slowly you go as long as you do not stop.', 'Confucius'],
-  ['Success is the sum of small efforts, repeated day in and day out.', 'Robert Collier'],
-  ['I hated every minute of training, but I said, “Don’t quit. Suffer now and live the rest of your life as a champion.”', 'Muhammad Ali'],
-  ['A journey of a thousand miles begins with a single step.', 'Lao Tzu'],
-  ['Fall seven times, stand up eight.', 'Japanese proverb'],
-  ['Perseverance is not a long race; it is many short races one after the other.', 'Walter Elliot'],
-  ['Well done is better than well said.', 'Benjamin Franklin'],
-  ['Don’t count the days, make the days count.', 'Muhammad Ali'],
-  ['The best time to plant a tree was twenty years ago. The second best time is now.', 'Proverb'],
-  ['Discipline is the bridge between goals and accomplishment.', 'Jim Rohn'],
-  ['Motivation gets you started. Habit keeps you going.', 'Jim Ryun'],
-  ['The pain you feel today will be the strength you feel tomorrow.', 'Unknown'],
-  ['Strive for progress, not perfection.', 'Unknown'],
-  ['Do something today that your future self will thank you for.', 'Unknown'],
-  ['Slow is smooth, smooth is fast.', 'Proverb'],
-  ['The only bad workout is the one that didn’t happen.', 'Unknown'],
-  ['Energy and persistence conquer all things.', 'Benjamin Franklin'],
-  ['Rome wasn’t built in a day.', 'Proverb'],
-  ['Small daily improvements are the key to staggering long-term results.', 'Unknown'],
-  ['The iron never lies to you.', 'Henry Rollins'],
-  ['Show up. Do the work. Repeat.', 'Unknown'],
-  ['Hard work beats talent when talent doesn’t work hard.', 'Tim Notke'],
-  ['Rest is part of the program, not a break from it.', 'Unknown'],
-  ['It’s not whether you get knocked down, it’s whether you get up.', 'Vince Lombardi'],
-  ['The body achieves what the mind believes.', 'Unknown'],
+// Quotes: three pools, one from each shown every week (plus an optional slide from your own saved quotes).
+// Where the true author isn't well established I credit "Unknown" / "Proverb" / "Attributed to …" rather than guess.
+const W = (flag, tag, t, rom, en, by, story) => ({ t, rom, en, by, story, tag: `${flag} ${tag}` });
+const WORLD = [
+  W('🇯🇵', 'Japanese proverb', '七転び八起き', 'Nana korobi, ya oki', 'Fall seven times, get up eight.', 'Japanese proverb', 'Literally “seven rolls, eight rises.” It’s the spirit behind Daruma dolls, which pop back upright however you knock them over.'),
+  W('🇯🇵', 'Japanese proverb', '継続は力なり', 'Keizoku wa chikara nari', 'Continuing is power.', 'Japanese proverb', 'Often translated “persistence is strength” — the quiet motto of anyone who keeps showing up.'),
+  W('🇯🇵', 'Japanese proverb', '石の上にも三年', 'Ishi no ue ni mo san-nen', 'Even on a stone, three years.', 'Japanese proverb', 'Sit on a cold stone for three years and it warms up. Patience pays off.'),
+  W('🇯🇵', 'Japanese · Zeami', '初心忘るべからず', 'Shoshin wasuru bekarazu', 'Never forget your beginner’s mind.', 'Zeami, Noh theatre master', 'Stay humble and curious. Even after years of lifting, you’re still learning the movement.'),
+  W('🇨🇳', 'Chinese · Laozi', '千里之行，始於足下', 'Qiān lǐ zhī xíng, shǐ yú zú xià', 'A journey of a thousand li begins beneath your feet.', 'Laozi, Tao Te Ching', 'The original “thousand miles, single step” line. A li is roughly half a kilometre.'),
+  W('🇨🇳', 'Chinese proverb', '不怕慢，就怕站', 'Bú pà màn, jiù pà zhàn', 'Don’t fear going slowly — fear standing still.', 'Chinese proverb', 'Small weight jumps and slow progress are fine. Skipping the gym is the only real mistake.'),
+  W('🇨🇳', 'Chinese proverb', '冰冻三尺，非一日之寒', 'Bīng dòng sān chǐ, fēi yī rì zhī hán', 'Three feet of ice doesn’t form in a single cold day.', 'Chinese proverb', 'Big results are the pile-up of many ordinary days.'),
+  W('🇪🇸', 'Spanish proverb', 'Poco a poco se va lejos.', '', 'Little by little, you go far.', 'Spanish proverb', 'Also how every personal record actually happens.'),
+  W('🇪🇸', 'Spanish saying', 'El que la sigue, la consigue.', '', 'Whoever keeps at it, gets it.', 'Spanish saying', 'It rhymes in Spanish, which makes it easy to repeat between sets.'),
+  W('🏛️', 'Latin motto', 'Per aspera ad astra.', '', 'Through hardships to the stars.', 'Latin motto', 'The way up goes through difficulty — which is exactly what the last rep feels like.'),
+  W('🏛️', 'Latin · Juvenal', 'Mens sana in corpore sano.', '', 'A sound mind in a sound body.', 'Juvenal, Satires', 'Juvenal wrote it as a prayer — you should pray for a healthy mind in a healthy body. One of the oldest fitness lines there is.'),
+  W('🏛️', 'Latin proverb', 'Fortes fortuna adiuvat.', '', 'Fortune favours the brave.', 'Latin proverb (Terence)', 'A version appears in a play by the Roman writer Terence, in the 2nd century BC.'),
+  W('🏛️', 'Olympic motto', 'Citius, Altius, Fortius.', '', 'Faster, Higher, Stronger.', 'Olympic motto', 'Introduced by Pierre de Coubertin, who credited his friend Father Henri Didon.'),
+  W('🇩🇪', 'German proverb', 'Ohne Fleiß kein Preis.', '', 'No prize without hard work.', 'German proverb', 'The German cousin of “no pain, no gain.”'),
+  W('🇫🇷', 'French proverb', 'C’est en forgeant qu’on devient forgeron.', '', 'By forging, one becomes a blacksmith.', 'French proverb', 'Practice makes perfect — reps make the lifter.'),
+  W('🇮🇹', 'Italian proverb', 'Chi va piano va sano e va lontano.', '', 'He who goes slowly goes safely, and goes far.', 'Italian proverb', 'Joint-friendly progression, in proverb form.'),
+  W('🇰🇷', 'Korean proverb', '시작이 반이다', 'Sijagi bani-da', 'Starting is half the battle.', 'Korean proverb', 'Literally “the start is half.” Just getting to the gym is half the work.'),
+  W('🇰🇪', 'Swahili proverb', 'Haba na haba hujaza kibaba.', '', 'Little by little fills the measure.', 'Swahili proverb', 'Small weight jumps add up. A kibaba is a small measuring cup.'),
+  W('🇵🇹', 'Portuguese proverb', 'Água mole em pedra dura, tanto bate até que fura.', '', 'Soft water on hard stone keeps hitting until it pierces.', 'Portuguese proverb', 'Consistency beats force — a drip at a time, water drills through rock.'),
+  W('🌙', 'Arabic proverb', 'الصبر مفتاح الفرج', 'Aṣ-ṣabr miftāḥ al-faraj', 'Patience is the key to relief.', 'Arabic proverb', 'Results — and recovery — come to those who can wait.'),
+  W('🇬🇷', 'Greek · Delphic maxim', 'Μηδὲν ἄγαν', 'Mēdèn ágan', 'Nothing in excess.', 'Delphic maxim', 'Said to be inscribed at the Temple of Apollo at Delphi. Great advice for rest days and for not overtraining.'),
+];
+const WS = '✍️ Words of wisdom', IR = '🏋️ Iron wisdom';
+const Q = (tag, t, by, story) => ({ t, by, story, tag });
+const WISDOM = [
+  Q(WS, 'We are what we repeatedly do. Excellence, then, is not an act, but a habit.', 'Will Durant', 'Often credited to Aristotle, but it’s Will Durant summarising Aristotle’s ideas in The Story of Philosophy (1926).'),
+  Q(WS, 'Success is the sum of small efforts, repeated day in and day out.', 'Robert Collier'),
+  Q(WS, 'I hated every minute of training, but I said, “Don’t quit. Suffer now and live the rest of your life as a champion.”', 'Muhammad Ali'),
+  Q(WS, 'Don’t count the days, make the days count.', 'Muhammad Ali'),
+  Q(WS, 'Perseverance is not a long race; it is many short races one after the other.', 'Walter Elliot'),
+  Q(WS, 'Well done is better than well said.', 'Benjamin Franklin'),
+  Q(WS, 'Discipline is the bridge between goals and accomplishment.', 'Jim Rohn'),
+  Q(WS, 'Motivation gets you started. Habit keeps you going.', 'Jim Ryun'),
+  Q(WS, 'Energy and persistence conquer all things.', 'Benjamin Franklin'),
+  Q(WS, 'It’s not whether you get knocked down, it’s whether you get up.', 'Vince Lombardi'),
+  Q(WS, 'Hard work beats talent when talent doesn’t work hard.', 'Tim Notke'),
+  Q(WS, 'Nothing will work unless you do.', 'Maya Angelou'),
+  Q(WS, 'Do what you can, with what you’ve got, where you are.', 'Theodore Roosevelt', 'Roosevelt credited the line to a friend, “Squire Bill Widener,” in his autobiography.'),
+  Q(WS, 'The best time to plant a tree was twenty years ago. The second best time is now.', 'Proverb'),
+  Q(WS, 'Slow is smooth, smooth is fast.', 'Proverb'),
+  Q(WS, 'Rome wasn’t built in a day.', 'Proverb'),
+];
+const LIFT = [
+  Q(IR, 'The iron never lies to you.', 'Henry Rollins', 'From his essay “Iron and the Soul” on what lifting teaches you: the weight is the weight, no matter what you tell yourself.'),
+  Q(IR, 'The last three or four reps is what makes the muscle grow.', 'Arnold Schwarzenegger', 'From the 1977 documentary Pumping Iron — Arnold on pushing through the hardest reps.'),
+  Q(IR, 'Carry the calf every day, and one day you’ll be carrying the bull.', 'Legend of Milo of Croton', 'The Greek wrestler Milo supposedly lifted a newborn calf every day until it was a full-grown bull — the original “progressive overload” story. Probably a legend, but the principle is real.'),
+  Q(IR, 'I fear not the man who has practiced 10,000 kicks once, but the man who has practiced one kick 10,000 times.', 'Attributed to Bruce Lee', 'There’s no firm source for this one, but the idea — deliberate repetition — is solid.'),
+  Q(IR, 'Exercise is king. Nutrition is queen. Put them together and you’ve got a kingdom.', 'Jack LaLanne'),
+  Q(IR, 'The only bad workout is the one that didn’t happen.', 'Unknown'),
+  Q(IR, 'The pain you feel today will be the strength you feel tomorrow.', 'Unknown'),
+  Q(IR, 'Small daily improvements are the key to staggering long-term results.', 'Unknown'),
+  Q(IR, 'Show up. Do the work. Repeat.', 'Unknown'),
+  Q(IR, 'Rest is part of the program, not a break from it.', 'Unknown'),
+  Q(IR, 'The body achieves what the mind believes.', 'Unknown'),
+  Q(IR, 'Do something today that your future self will thank you for.', 'Unknown'),
+  Q(IR, 'Strive for progress, not perfection.', 'Unknown'),
 ];
 const FACTS = [
   'Your gluteus maximus is the largest muscle in your body — which is why hip thrusts and squats are such efficient lifts.',
@@ -190,7 +222,7 @@ const FACTS = [
   'Lifting weights increases bone density, which helps protect against fractures later in life.',
   'Adults who don’t strength-train can lose roughly 3–8% of their muscle mass per decade after age 30.',
   'Resting 2–3 minutes between heavy sets generally lets you lift more total reps than resting just 60 seconds.',
-  'Training a muscle about twice a week tends to build more muscle than once a week when total volume is equal (Schoenfeld et al., 2016).',
+  'How often you train a muscle matters less than your total weekly hard sets. Splitting those sets across 2+ sessions can help by keeping each set high-quality (Schoenfeld et al., 2019 meta-analysis).',
   'Pound for pound, muscle burns roughly three times more calories at rest than fat does.',
   'Much of your growth hormone release happens during deep sleep — sleep is a legit training tool.',
   'You’re stronger lowering a weight than lifting it, so a controlled 2–3 second lowering phase is a free way to make sets count.',
@@ -220,7 +252,6 @@ const QUESTIONS = [
 
 const localMs = () => { const d = new Date(); return d.getTime() - d.getTimezoneOffset() * 60000; };
 const todayStr = () => new Date(localMs()).toISOString().slice(0, 10);
-const weeklyQuote = () => QUOTES[Math.floor((localMs() / DAY_MS - 4) / 7) % QUOTES.length];
 const dailyFact = () => FACTS[(Math.floor(localMs() / DAY_MS) + ui.factOffset) % FACTS.length];
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 const todayRec = () => (state.today && state.today.date === todayStr()) ? state.today : null;
@@ -280,7 +311,7 @@ function suggestions() {
     if (oldest && Date.now() - new Date(oldest) > 35 * DAY_MS) out.push({ icon: '🔄', title: 'Time to cycle back?', text: 'You’ve been in 5×5 for 5+ weeks. Switching back to 3×10–12 for a few weeks lets joints recover and builds muscle.', label: 'Switch to 3×10', act: 'mode:hyp' });
     else out.push({ icon: '🔥', title: 'Warm up for 5×5', text: 'Before your first heavy set, do 2–3 ramp-up sets (about 50%, 70%, 85% of the working weight) with fewer reps.' });
   }
-  if (n >= 3 && state.goalDays <= 3) out.push({ icon: '🔁', title: 'Hit each muscle twice a week', text: 'Research suggests training a muscle about twice a week builds more than once. If you can fit a 4th day, repeat Push or Pull as a shorter session.' });
+  if (n >= 3 && state.goalDays <= 3) out.push({ icon: '🔁', title: 'Spread your weekly sets', text: 'Total weekly hard sets matter most, but splitting them across two sessions keeps each set fresh. If you can fit a 4th day, repeat Push or Pull as a shorter session.' });
 
   if (state.sleepAvg === 'lt6' || state.sleepAvg === '67') out.push({ icon: '😴', title: 'Sleep is your free supplement', text: 'Aim for 7–9 hours. Short sleep slows recovery and makes the same weights feel heavier.' });
   if (state.protein === 'low') out.push({ icon: '🍗', title: 'Protein check', text: 'Aim for about 1.6 g per kg of body weight per day (≈0.7 g per lb), spread over 3–4 meals.' });
@@ -309,21 +340,20 @@ function feelCard() {
 }
 
 function viewHero() {
-  const nd = nextDay(), c = weekCount(), g = state.goalDays, st = streakWeeks(), [q, a] = weeklyQuote();
+  const nd = nextDay(), c = weekCount(), g = state.goalDays, st = streakWeeks();
   const tip = suggestions().find(s => s.hot);
   const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
   return `<section class="hero">
     <div class="row between"><div class="grow"><div class="greet">${greeting()}${state.name ? ', ' + esc(state.name) : ''} 👋</div>
       <div class="sub">${dayName} · Up next: <b>${DAY_EMOJI[nd.id] || ''} ${esc(nd.name)}</b>${st ? ` · 🔥 ${st}-week streak` : ''}</div></div>${ring(c, g)}</div>
-    <blockquote><p>“${esc(q)}”</p><footer>— ${esc(a)} <span>Quote of the week</span></footer></blockquote>
-  </section>${factBtn()}${feelCard()}${tip ? `<button class="banner tip" data-action="sug" data-act="${esc(tip.act || 'tab:coach')}"><b>${tip.icon} ${esc(tip.title)}</b><span>${esc(tip.text)}</span></button>` : ''}`;
+  </section>${quoteSection()}${factBlock()}${feelCard()}${tip ? `<button class="banner tip" data-action="sug" data-act="${esc(tip.act || 'tab:coach')}"><b>${tip.icon} ${esc(tip.title)}</b><span>${esc(tip.text)}</span></button>` : ''}`;
 }
 
 function viewCoach() {
-  let h = `<div class="h2" style="margin-top:4px">Coach says</div>` + suggestions().map(s => `<div class="card sug"><div class="row" style="align-items:flex-start"><span class="ico">${s.icon}</span><div class="grow"><div class="name" style="font-size:15.5px">${esc(s.title)}</div><div class="prose" style="margin-top:3px">${esc(s.text)}</div>${s.label ? `<button class="btn primary sm" style="margin-top:10px" data-action="sug" data-act="${esc(s.act)}">${esc(s.label)}</button>` : ''}</div></div></div>`).join('');
+  let h = `<button class="ask-ai" data-action="ask-free" style="margin-top:0"><span>✨</span><span class="grow">Ask the coach anything…</span><i>→</i></button><div class="h2" style="margin-top:4px">Coach says</div>` + suggestions().map(s => `<div class="card sug"><div class="row" style="align-items:flex-start"><span class="ico">${s.icon}</span><div class="grow"><div class="name" style="font-size:15.5px">${esc(s.title)}</div><div class="prose" style="margin-top:3px">${esc(s.text)}</div>${s.label ? `<button class="btn primary sm" style="margin-top:10px" data-action="sug" data-act="${esc(s.act)}">${esc(s.label)}</button>` : ''}</div></div></div>`).join('');
   h += `<div class="h2">Help me coach you</div><p class="hint" style="margin:0 4px 10px">Answer these and my suggestions get more personal. You can change any answer later.</p>`;
   h += QUESTIONS.map(Q => `<div class="card"><div class="name" style="font-size:15.5px;margin-bottom:8px">${esc(Q.q)}</div><div class="chips wrap" style="padding-bottom:0">${Q.opts.map(([v, l]) => `<button class="chip ${Q.get() === v ? 'sel' : ''}" data-action="ans" data-k="${Q.k}" data-v="${v}">${esc(l)}</button>`).join('')}</div></div>`).join('');
-  h += `<div class="h2">Did you know?</div>${factBtn()}`;
+  h += `<div class="h2">Did you know?</div>${factBlock()}`;
   return h;
 }
 
@@ -347,14 +377,148 @@ function confetti() {
   document.body.appendChild(box); setTimeout(() => box.remove(), 3400);
 }
 
+/* ───────────────────────── quotes: weekly trio, save, share, add your own ───────────────────────── */
+const weekNo = () => Math.floor((localMs() / DAY_MS - 4) / 7);
+function weeklyQuotes() {
+  const w = weekNo() + ui.qOffset;
+  const out = [WORLD[w % WORLD.length], WISDOM[(w * 5 + 2) % WISDOM.length], LIFT[(w * 3 + 1) % LIFT.length]];
+  if (state.qlist.length) {
+    const m = state.qlist[(Math.floor(localMs() / DAY_MS) + ui.qOffset) % state.qlist.length];
+    out.push(Object.assign({}, m, { tag: m.custom ? '💛 Your own quote' : '♥ From your saved quotes' }));
+  }
+  return out;
+}
+const isSaved = q => state.qlist.some(x => x.t === q.t);
+const shareText = q => `“${q.en ? `${q.t}${q.rom ? ' (' + q.rom + ')' : ''} — ${q.en}` : q.t}” — ${q.by || 'Unknown'}`;
+const quoteTopic = q => `Quote: “${q.t}” — ${q.by || 'Unknown'}${q.rom ? `. Romanization: ${q.rom}` : ''}${q.en ? `. Translation: ${q.en}` : ''}`;
+
+function slideHtml(q, i) {
+  const foreign = !!q.en, saved = isSaved(q), open = ui.story === q.t;
+  return `<article class="qslide ${foreign ? 'foreign' : ''}"><div class="qtag">${esc(q.tag)}</div>
+    <p class="qtext">${foreign ? esc(q.t) : '“' + esc(q.t) + '”'}</p>
+    ${q.rom ? `<p class="qrom">${esc(q.rom)}</p>` : ''}${q.en ? `<p class="qen">“${esc(q.en)}”</p>` : ''}
+    <div class="qby">— ${esc(q.by || 'Unknown')}</div>
+    ${open && q.story ? `<div class="qstory">${esc(q.story)}</div>` : ''}
+    <div class="qact"><button data-action="q-fav" data-i="${i}" class="${saved ? 'on' : ''}" aria-label="${saved ? 'Remove from saved' : 'Save quote'}">${saved ? '♥' : '♡'}</button><button data-action="q-share" data-i="${i}" aria-label="Share">↗</button><button data-action="q-ask" data-i="${i}">✨ Explain</button>${q.story ? `<button data-action="q-story" data-i="${i}">${open ? 'Hide' : 'Story'} ▾</button>` : ''}</div></article>`;
+}
+function quoteSection() {
+  const qs = ui.quotes = weeklyQuotes();
+  if (ui.qIndex > qs.length - 1) ui.qIndex = 0;
+  return `<div class="qcar" id="qcar">${qs.map(slideHtml).join('')}</div>
+    <div class="qbar"><div class="qdots">${qs.map((_, i) => `<i class="${i === ui.qIndex ? 'on' : ''}"></i>`).join('')}</div>
+    <button class="linkbtn" data-action="q-surprise">🔀 Surprise me</button><button class="linkbtn" data-action="q-collection">💛 My quotes (${state.qlist.length})</button></div>`;
+}
+function bindCarousel() {
+  const car = $('#qcar'); if (!car || !car.firstElementChild) return;
+  const step = () => car.firstElementChild.offsetWidth + 10;
+  car.scrollLeft = (ui.qIndex || 0) * step();
+  car.addEventListener('scroll', () => {
+    const i = Math.max(0, Math.min(car.children.length - 1, Math.round(car.scrollLeft / step())));
+    if (i !== ui.qIndex) { ui.qIndex = i; document.querySelectorAll('.qdots i').forEach((d, k) => d.classList.toggle('on', k === i)); }
+  }, { passive: true });
+}
+function collectionSheet() {
+  openSheet(`<h2>💛 My quotes</h2><p class="lead">Quotes you save (♡) or write yourself appear as a bonus slide.</p>
+    ${state.qlist.length ? state.qlist.map((q, i) => `<div class="rev"><div class="grow"><div class="prose" style="color:var(--text);margin:0">${q.en ? esc(q.t) + ' — “' + esc(q.en) + '”' : '“' + esc(q.t) + '”'}</div><div class="why">— ${esc(q.by || 'Unknown')}</div></div><button class="icon-btn" data-action="q-del" data-i="${i}" aria-label="Remove">✕</button></div>`).join('') : '<p class="hint">Nothing yet — tap ♡ on a quote, or add your own below.</p>'}
+    <div class="h2" style="margin-top:14px">Add your own</div>
+    <label class="field"><span>Quote</span><input id="q-text" maxlength="240" placeholder="Something that gets you moving" autocomplete="off"></label>
+    <label class="field"><span>Who said it? (optional)</span><input id="q-by" maxlength="60" placeholder="You, a coach, a song…" autocomplete="off"></label>
+    <div class="stack"><button class="btn primary" data-action="q-add">Add quote</button><button class="btn" data-action="sheet-close">Close</button></div>`);
+}
+
+/* ───────────────────────── AI coach chat (talks to /api/ask) ───────────────────────── */
+const askBtn = () => `<button class="ask-ai" data-action="ask-fact"><span>✨</span><span class="grow">Ask a follow-up about this…</span><i>→</i></button>`;
+const factBlock = () => factBtn() + askBtn();
+const CHAT_SUGG = {
+  fact: ['Explain this in simple terms', 'Is that still the latest research?', 'How does this apply to my program?', 'What’s the catch or exception?'],
+  quote: ['What’s the story behind this?', 'How can I use this in my training?', 'Is it attributed correctly?'],
+  free: ['How do I know when to add weight?', 'How many sets per week do I need?', 'How long should I rest between sets?', 'What should I eat after lifting?'],
+};
+function coachContext() {
+  const days = state.days.map(d => `${d.name}: ${d.exercises.map(e => e.name).join(', ')}`).join(' | ').slice(0, 900);
+  return `Program (${state.goalDays} days/week target; currently ${state.mode === 'str' ? '5×5 strength' : '3×10 volume'} mode): ${days}. Goal: ${state.goal || 'not set'}. Experience: ${state.exp || 'not set'}. Workouts logged: ${state.sessions.length}. Units: ${state.unit}.`;
+}
+function fmtAI(s) {
+  let html = '', list = false;
+  for (const ln of esc(s).split('\n')) {
+    const m = ln.match(/^\s*[-*•]\s+(.*)/);
+    if (m) { if (!list) { html += '<ul>'; list = true; } html += `<li>${m[1]}</li>`; }
+    else { if (list) { html += '</ul>'; list = false; } if (ln.trim()) html += `<p>${ln}</p>`; }
+  }
+  if (list) html += '</ul>';
+  return html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function openChat(topic, kind) {
+  if (!ui.chat || ui.chat.topic !== topic) ui.chat = { topic, kind, msgs: [], busy: false, needPass: false, error: '' };
+  openSheet(`<div class="chat-head"><h2>Ask the coach ✨</h2>${topic ? `<div class="chat-topic">${esc(topic)}</div>` : ''}</div>
+    <div class="chat-log" id="chat-log"></div>
+    <div class="chips wrap chat-sugg" id="chat-sugg">${CHAT_SUGG[kind].map(q => `<button class="chip" data-action="chat-sugg" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <div class="chat-err" id="chat-error" hidden></div>
+    <div class="field" id="chat-pass" hidden><span>Coach passcode</span><div class="row"><input id="chat-pass-input" type="password" autocomplete="off" placeholder="The ASK_PASSCODE you set in Vercel"><button type="button" class="btn primary sm" data-action="chat-pass-save">Save</button></div></div>
+    <form id="chat-form" class="chat-form"><input id="chat-input" autocomplete="off" enterkeyhint="send" maxlength="600" placeholder="Ask a question…"><button class="btn primary sm" type="submit">Send</button></form>
+    <div class="hint" style="margin-top:6px;text-align:center">AI can make mistakes — double-check anything important.</div>`, 'chat');
+  paintChat();
+}
+function chatBody() {
+  const c = ui.chat;
+  const intro = `<div class="bub ai"><p>${c.kind === 'free' ? 'Ask me anything about training, recovery or nutrition.' : 'Ask me anything about this. I’ll be straight about what’s solid and what’s still debated.'}</p></div>`;
+  return intro + c.msgs.map(m => `<div class="bub ${m.role === 'user' ? 'me' : 'ai'}">${m.role === 'user' ? `<p>${esc(m.content)}</p>` : (m.content ? fmtAI(m.content) : '<span class="dots"><i></i><i></i><i></i></span>')}</div>`).join('');
+}
+function paintChat() {
+  const log = $('#chat-log'); if (!log || !ui.chat) return;
+  const c = ui.chat;
+  log.innerHTML = chatBody(); log.scrollTop = log.scrollHeight;
+  $('#chat-sugg').hidden = c.msgs.length > 0;
+  $('#chat-pass').hidden = !c.needPass;
+  const er = $('#chat-error'); er.hidden = !c.error; er.textContent = c.error || '';
+}
+function paintLastBubble() {
+  const log = $('#chat-log'); if (!log || !ui.chat) return;
+  const bubs = log.querySelectorAll('.bub.ai'), b = bubs[bubs.length - 1], m = ui.chat.msgs[ui.chat.msgs.length - 1];
+  if (!b || !m || !m.content) return;
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  b.innerHTML = fmtAI(m.content); if (near) log.scrollTop = log.scrollHeight;
+}
+async function sendChat(text) {
+  const c = ui.chat; text = (text || '').trim();
+  if (!c || c.busy || !text) return;
+  const fail = msg => { c.msgs.splice(-2, 2); c.busy = false; c.error = msg; paintChat(); const i = $('#chat-input'); if (i) i.value = text; };
+  c.busy = true; c.error = ''; c.msgs.push({ role: 'user', content: text });
+  const a = { role: 'assistant', content: '' }; c.msgs.push(a); paintChat();
+  let res;
+  try {
+    res = await fetch('/api/ask', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, state.askKey ? { 'x-app-key': state.askKey } : {}),
+      body: JSON.stringify({ messages: c.msgs.slice(0, -1).map(m => ({ role: m.role, content: m.content })), topic: c.topic || undefined, context: coachContext() }),
+    });
+  } catch (e) { return fail('Couldn’t reach the coach. Check your connection and try again.'); }
+  if (!res.ok) {
+    let j = {}; try { j = await res.json(); } catch (e) { }
+    if (res.status === 401) c.needPass = true;
+    return fail(j.message || (res.status === 404 ? 'The AI coach only works on the deployed site — it isn’t available here.' : 'The coach had a hiccup. Try again.'));
+  }
+  if ((res.headers.get('content-type') || '').includes('application/json')) { const j = await res.json().catch(() => ({})); a.content = j.message || '…'; c.busy = false; paintChat(); return; }
+  try {
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    for (; ;) { const { done, value } = await reader.read(); if (done) break; a.content += dec.decode(value, { stream: true }); paintLastBubble(); }
+  } catch (e) { if (!a.content) return fail('The connection dropped. Try again.'); }
+  if (!a.content.trim()) return fail('The coach had nothing to say. Try again.');
+  c.busy = false; paintChat();
+}
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'chat-form') return;
+  e.preventDefault(); const i = $('#chat-input'), v = i.value; i.value = ''; sendChat(v);
+});
+
 /* ───────────────────────── toast / sheets ───────────────────────── */
 let toastT;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200);
 }
-function openSheet(html) {
-  $('#sheet-root').innerHTML = `<div class="backdrop" data-action="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
+function openSheet(html, cls = '') {
+  $('#sheet-root').innerHTML = `<div class="backdrop" data-action="sheet-bg"><div class="sheet ${cls}" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   document.body.style.overflow = 'hidden';
 }
 function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.overflow = ''; }
@@ -363,7 +527,7 @@ function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.ove
 function render() {
   const y = window.scrollY;
   const v = { train: viewTrain, coach: viewCoach, progress: viewProgress, history: viewHistory, more: viewMore }[ui.tab]();
-  $('#view').innerHTML = v; ui.pop = null;
+  $('#view').innerHTML = v; ui.pop = null; bindCarousel(); paintTimer();
   document.body.dataset.day = state.day;
   $('#title').textContent = { train: 'Train', coach: 'Coach', progress: 'Progress', history: 'History', more: 'More' }[ui.tab];
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
@@ -384,7 +548,7 @@ function viewTrain() {
   let h = viewHero() + checkinBanner();
   h += `<div class="chips">${state.days.map(d => `<button class="chip ${d.id === day.id ? 'on' : ''}" data-action="day" data-id="${d.id}">${DAY_EMOJI[d.id] || ''} ${esc(d.name)}${draftLogged(d.id) ? ' •' : ''}</button>`).join('')}</div>`;
   h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
-  h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap a circle to log a set at the target reps. Tap again to lower it. Hold to add a rep.'}</p>`;
+  h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Log each set below, then tap the ⏱ timer to rest.'}</p>`;
   h += day.exercises.map(card).join('');
   h += `<div class="stack" style="margin-top:6px">
     <button class="btn primary" data-action="finish" ${logged ? '' : 'disabled'}>Finish workout${logged ? ` · ${logged} sets` : ''}</button>
@@ -419,7 +583,7 @@ function card(ex) {
   const sets = Array.from({ length: sc.sets }, (_, i) => {
     const r = reps[i];
     const cls = r == null ? 'empty' : r === 0 ? 'zero' : r < sc.min ? 'low' : 'ok';
-    return `<div class="set ${cls}${ui.pop === ex.id + ':' + i ? ' pop' : ''}" data-ex="${ex.id}" data-i="${i}" role="button" aria-label="Set ${i + 1}">${r == null ? `<span>${sc.max}</span>` : r}</div>`;
+    return `<div class="setcol"><div class="set ${cls}${ui.pop === ex.id + ':' + i ? ' pop' : ''}" data-ex="${ex.id}" data-i="${i}" role="button" aria-label="Set ${i + 1}">${r == null ? `<span>${sc.max}</span>` : r}</div><small>Set ${i + 1}</small></div>`;
   }).join('');
 
   const lastLine = last ? `Last: ${bw ? '' : wLabel(last.w) + ' · '}${last.reps.join(' / ')}` : 'No history yet';
@@ -435,6 +599,8 @@ function card(ex) {
       <div class="sub">${rangeLabel(sc)}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
       <button class="icon-btn" data-action="ex-menu" data-id="${ex.id}" aria-label="Details">⋯</button></div>
     ${stepper}
+    ${timerBtn(ex)}
+    <div class="cap">Sets — tap each one when done · tap again for fewer reps · hold for +1</div>
     <div class="sets">${sets}</div>
     <div class="hint">${esc(lastLine)}</div>
     ${effort}${coach}
@@ -491,8 +657,13 @@ function viewMore() {
   <p class="hint" style="margin:8px 4px">${state.lastCheckin ? 'Last: ' + fmtDate(state.lastCheckin) + '. ' : ''}I’ll prompt you about once a month.</p>
 
   <div class="h2">Preferences</div>
-  <div class="card row between"><div><div class="name" style="font-size:16px">Rest timer</div><div class="sub">Auto-starts after each set (75s–3min)</div></div>
-    <div class="seg"><button data-action="rest-toggle" data-v="1" class="${state.rest ? 'on' : ''}">On</button><button data-action="rest-toggle" data-v="0" class="${!state.rest ? 'on' : ''}">Off</button></div></div>
+  <div class="card row between"><div><div class="name" style="font-size:16px">Auto-start rest timer</div><div class="sub">Starts after each set you log. You can always tap ⏱ yourself.</div></div>
+    <div class="seg"><button data-action="autorest-toggle" data-v="1" class="${state.autoRest ? 'on' : ''}">On</button><button data-action="autorest-toggle" data-v="0" class="${!state.autoRest ? 'on' : ''}">Off</button></div></div>
+
+  <div class="h2">AI coach</div>
+  <div class="card"><div class="name" style="font-size:16px">Coach passcode</div><div class="sub" style="margin-bottom:10px">Only needed if you set <b>ASK_PASSCODE</b> in Vercel (recommended, so strangers can’t spend your credits).</div>
+    <div class="row"><label class="field" style="flex:1;margin:0"><input id="askkey" type="password" autocomplete="off" placeholder="Passcode" value="${esc(state.askKey)}"></label><button class="btn sm" data-action="askkey-save">Save</button></div></div>
+  <button class="btn" style="margin-top:10px" data-action="ask-free">✨ Ask the coach a question</button>
 
   <div class="h2">How “go heavier” works</div>
   <div class="card prose">
@@ -517,22 +688,52 @@ function viewMore() {
 
 /* ───────────────────────── rest timer & wake lock ───────────────────────── */
 let rest = null, restT = null, wake = null;
-function startRest(ex) {
-  if (!state.rest) return;
-  const secs = ex.load === 'bw' ? 45 : ex.kind === 'compound' ? (emode(ex) === 'str' ? 180 : 120) : 75;
-  rest = { end: Date.now() + secs * 1000, total: secs, name: ex.name };
-  const el = $('#rest'); el.innerHTML = '';
-  clearInterval(restT); restT = setInterval(tickRest, 250); tickRest();
+const restSecs = ex => ex.load === 'bw' ? 45 : ex.kind === 'compound' ? (emode(ex) === 'str' ? 180 : 120) : 75;
+const fmtT = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const restLeft = () => !rest ? 0 : rest.running ? Math.max(0, Math.ceil((rest.end - Date.now()) / 1000)) : rest.left;
+const timerBtn = ex => `<button class="timer" data-timer="${ex.id}" aria-label="Rest timer"><i class="tf"></i><span class="ti">⏱</span><span class="tt"></span><span class="th"></span></button>`;
+function timerStart(ex) {
+  const s = restSecs(ex);
+  rest = { id: ex.id, name: ex.name, total: s, left: s, end: Date.now() + s * 1000, running: true, done: false };
+  clearInterval(restT); restT = setInterval(tickRest, 250); paintTimer();
 }
+function timerTap(id) {            // tap: start → pause → resume
+  const ex = findEx(id); if (!ex) return;
+  if (!rest || rest.id !== id || rest.done) timerStart(ex);
+  else if (rest.running) { rest.left = restLeft(); rest.running = false; }
+  else { rest.end = Date.now() + rest.left * 1000; rest.running = true; }
+  paintTimer();
+}
+function timerReset() { rest = null; clearInterval(restT); paintTimer(); }   // long-press: reset
 function tickRest() {
-  const el = $('#rest');
-  if (!rest) { el.hidden = true; el.innerHTML = ''; clearInterval(restT); document.body.classList.remove('resting'); return; }
-  const left = Math.ceil((rest.end - Date.now()) / 1000);
-  if (left <= 0) { rest = null; clearInterval(restT); el.hidden = true; el.innerHTML = ''; document.body.classList.remove('resting'); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { } toast('Rest over — next set'); return; }
-  if (!el.firstChild) el.innerHTML = `<div><div class="lbl">Rest</div><div class="t" id="rest-t"></div></div><div class="grow"></div><button data-action="rest-add">+30s</button><button data-action="rest-skip">Skip</button><div class="bar" id="rest-bar"></div>`;
-  el.hidden = false; document.body.classList.add('resting');
-  $('#rest-t').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  $('#rest-bar').style.width = `${(left / rest.total) * 100}%`;
+  if (!rest) { clearInterval(restT); return; }
+  if (rest.running && restLeft() <= 0) {
+    rest.running = false; rest.left = 0; rest.done = true; clearInterval(restT);
+    try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { }
+    toast('Rest over — next set');
+  }
+  paintTimer();
+}
+function paintTimer() {
+  document.querySelectorAll('.timer').forEach(el => {
+    const ex = findEx(el.dataset.timer); if (!ex) return;
+    const own = rest && rest.id === ex.id;
+    const left = own ? restLeft() : restSecs(ex), total = own ? rest.total : restSecs(ex);
+    const st = !own ? 'idle' : rest.done ? 'done' : rest.running ? 'run' : 'pause';
+    el.className = 'timer ' + st;
+    el.querySelector('.tt').textContent = st === 'done' ? 'Time’s up ✓' : st === 'idle' ? `Rest ${fmtT(left)}` : fmtT(left) + (st === 'pause' ? ' · paused' : '');
+    el.querySelector('.th').textContent = { idle: 'tap to start', run: 'tap to pause · hold to reset', pause: 'tap to resume · hold to reset', done: 'tap to restart' }[st];
+    el.querySelector('.tf').style.width = own && !rest.done ? `${(left / total) * 100}%` : '0';
+  });
+  const bar = $('#rest'), show = !!rest && !rest.done;
+  document.body.classList.toggle('resting', show);
+  bar.hidden = !show;
+  if (!show) { bar.innerHTML = ''; return; }
+  if (!bar.firstChild) bar.innerHTML = `<div><div class="lbl" id="rest-name"></div><div class="t" id="rest-t"></div></div><div class="grow"></div><button data-action="rest-add">+30s</button><button data-action="rest-pause" id="rest-pb"></button><button data-action="rest-skip">Reset</button><div class="bar" id="rest-bar"></div>`;
+  $('#rest-name').textContent = rest.name;
+  $('#rest-t').textContent = fmtT(restLeft());
+  $('#rest-pb').textContent = rest.running ? 'Pause' : 'Resume';
+  $('#rest-bar').style.width = `${(restLeft() / rest.total) * 100}%`;
 }
 async function keepAwake() { try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Object.keys(state.drafts).some(draftLogged)) keepAwake(); });
@@ -544,7 +745,7 @@ function tapSet(el) {
   const cur = d.reps[i];
   if (cur == null) {
     d.reps[i] = sc.max; ui.pop = ex.id + ':' + i; if (!dr.started) dr.started = new Date().toISOString();
-    startRest(ex); keepAwake();
+    if (state.autoRest) timerStart(ex); keepAwake();
     try { navigator.vibrate && navigator.vibrate(10); } catch (e) { }
   } else if (cur > 0) d.reps[i] = cur - 1;
   else d.reps[i] = null;
@@ -562,14 +763,23 @@ function bumpSet(el) {
 (() => {
   const view = $('#view'); let press = null;
   view.addEventListener('pointerdown', e => {
-    const s = e.target.closest('.set'); if (!s) return;
-    press = { el: s, long: false, x: e.clientX, y: e.clientY };
-    press.t = setTimeout(() => { if (press) { press.long = true; try { navigator.vibrate && navigator.vibrate(15); } catch (x) { } bumpSet(press.el); } }, 450);
+    const s = e.target.closest('.set, .timer'); if (!s) return;
+    const isTimer = s.classList.contains('timer');
+    press = { el: s, timer: isTimer, long: false, x: e.clientX, y: e.clientY };
+    press.t = setTimeout(() => {
+      if (!press) return; press.long = true;
+      try { navigator.vibrate && navigator.vibrate(15); } catch (x) { }
+      if (press.timer) { timerReset(); toast('Timer reset'); } else bumpSet(press.el);
+    }, isTimer ? 600 : 450);
   });
-  view.addEventListener('pointerup', () => { if (!press) return; clearTimeout(press.t); const p = press; press = null; if (!p.long) tapSet(p.el); });
+  view.addEventListener('pointerup', () => {
+    if (!press) return; clearTimeout(press.t); const p = press; press = null;
+    if (p.long) return;
+    if (p.timer) timerTap(p.el.dataset.timer); else tapSet(p.el);
+  });
   view.addEventListener('pointercancel', () => { if (press) { clearTimeout(press.t); press = null; } });
   view.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.t); press = null; } });
-  view.addEventListener('contextmenu', e => { if (e.target.closest('.set')) e.preventDefault(); });
+  view.addEventListener('contextmenu', e => { if (e.target.closest('.set, .timer')) e.preventDefault(); });
 })();
 
 /* ───────────────────────── finish workout → review ───────────────────────── */
@@ -737,7 +947,7 @@ function checkinResults() {
 
 /* ───────────────────────── backup ───────────────────────── */
 function exportData() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(state, (k, v) => k === 'askKey' ? undefined : v, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `liftlog-backup-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -789,9 +999,23 @@ document.addEventListener('click', e => {
       } break;
     case 'del-session': if (confirm('Delete this workout?')) { state.sessions = state.sessions.filter(s => s.id !== id); save(); render(); } break;
     case 'sheet-close': closeSheet(); break;
-    case 'rest-skip': rest = null; tickRest(); break;
-    case 'rest-add': if (rest) { rest.end += 30000; rest.total += 30; } break;
-    case 'rest-toggle': state.rest = t.dataset.v === '1'; if (!state.rest) { rest = null; tickRest(); } save(); render(); break;
+    case 'rest-skip': timerReset(); break;
+    case 'rest-add': if (rest && !rest.done) { if (rest.running) rest.end += 30000; else rest.left += 30; rest.total += 30; paintTimer(); } break;
+    case 'rest-pause': if (rest) timerTap(rest.id); break;
+    case 'autorest-toggle': state.autoRest = t.dataset.v === '1'; save(); render(); break;
+    case 'ask-fact': openChat(dailyFact(), 'fact'); break;
+    case 'ask-free': openChat('', 'free'); break;
+    case 'chat-sugg': sendChat(t.dataset.q); break;
+    case 'chat-pass-save': { const v = $('#chat-pass-input').value.trim(); if (!v) break; state.askKey = v; save(); ui.chat.needPass = false; ui.chat.error = ''; paintChat(); const i = $('#chat-input'); if (i && i.value.trim()) { const q = i.value; i.value = ''; sendChat(q); } break; }
+    case 'askkey-save': state.askKey = $('#askkey').value.trim(); save(); toast(state.askKey ? 'Passcode saved' : 'Passcode cleared'); break;
+    case 'q-fav': { const q = ui.quotes[+t.dataset.i]; if (!q) break; if (isSaved(q)) state.qlist = state.qlist.filter(x => x.t !== q.t); else state.qlist.push({ t: q.t, by: q.by, rom: q.rom, en: q.en, story: q.story, tag: q.tag, custom: q.custom }); save(); render(); toast(isSaved(q) ? 'Saved ♥' : 'Removed from saved'); break; }
+    case 'q-share': { const q = ui.quotes[+t.dataset.i]; if (!q) break; const txt = shareText(q); if (navigator.share) navigator.share({ text: txt }).catch(() => { }); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast('Copied to clipboard')); break; }
+    case 'q-ask': { const q = ui.quotes[+t.dataset.i]; if (q) openChat(quoteTopic(q), 'quote'); break; }
+    case 'q-story': { const q = ui.quotes[+t.dataset.i]; if (q) { ui.story = ui.story === q.t ? null : q.t; render(); } break; }
+    case 'q-surprise': ui.qOffset++; ui.qIndex = 0; ui.story = null; render(); break;
+    case 'q-collection': collectionSheet(); break;
+    case 'q-add': { const txt = $('#q-text').value.trim(); if (!txt) return toast('Type a quote first'); state.qlist.push({ t: txt, by: $('#q-by').value.trim() || 'Me', tag: '💛 Your own quote', custom: true }); save(); collectionSheet(); render(); toast('Added 💛'); break; }
+    case 'q-del': state.qlist.splice(+t.dataset.i, 1); save(); collectionSheet(); render(); break;
     case 'checkin': ci = null; checkinSheet(); break;
     case 'ci-set': {
       const g = t.dataset.g, v = t.dataset.v;

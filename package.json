@@ -1,0 +1,10 @@
+{
+  "name": "lifting-log",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Lift Log: mobile workout tracker. Static PWA plus one serverless function (/api/ask) for the AI coach.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}
