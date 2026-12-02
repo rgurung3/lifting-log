@@ -55,11 +55,12 @@ function defaults() {
       ] },
     ],
     sessions: [], drafts: {}, lastCheckin: null, checkins: [],
+    name: '', goalDays: 3, exp: null, sleepAvg: null, protein: null, goal: null, onboarded: false, today: null,
   };
 }
 
 let state = load();
-const ui = { tab: 'train' };
+const ui = { tab: 'train', factOffset: 0, pop: null, editFeel: false };
 
 function load() {
   try {
@@ -149,6 +150,203 @@ function evaluate(ex, m) {
   return { action: 'hold', title: 'Add a rep', why: `Beat last time: aim for ${Math.min(best + 1, sc.max)}+ on every set. At ${sc.max} on all sets, add weight.` };
 }
 
+/* ───────────────────────── personality: quotes, facts, coach ───────────────────────── */
+// Quotes rotate weekly. Where the true author isn't well established I credit "Unknown" / "Proverb".
+const QUOTES = [
+  ['We are what we repeatedly do. Excellence, then, is not an act, but a habit.', 'Will Durant'],
+  ['It does not matter how slowly you go as long as you do not stop.', 'Confucius'],
+  ['Success is the sum of small efforts, repeated day in and day out.', 'Robert Collier'],
+  ['I hated every minute of training, but I said, “Don’t quit. Suffer now and live the rest of your life as a champion.”', 'Muhammad Ali'],
+  ['A journey of a thousand miles begins with a single step.', 'Lao Tzu'],
+  ['Fall seven times, stand up eight.', 'Japanese proverb'],
+  ['Perseverance is not a long race; it is many short races one after the other.', 'Walter Elliot'],
+  ['Well done is better than well said.', 'Benjamin Franklin'],
+  ['Don’t count the days, make the days count.', 'Muhammad Ali'],
+  ['The best time to plant a tree was twenty years ago. The second best time is now.', 'Proverb'],
+  ['Discipline is the bridge between goals and accomplishment.', 'Jim Rohn'],
+  ['Motivation gets you started. Habit keeps you going.', 'Jim Ryun'],
+  ['The pain you feel today will be the strength you feel tomorrow.', 'Unknown'],
+  ['Strive for progress, not perfection.', 'Unknown'],
+  ['Do something today that your future self will thank you for.', 'Unknown'],
+  ['Slow is smooth, smooth is fast.', 'Proverb'],
+  ['The only bad workout is the one that didn’t happen.', 'Unknown'],
+  ['Energy and persistence conquer all things.', 'Benjamin Franklin'],
+  ['Rome wasn’t built in a day.', 'Proverb'],
+  ['Small daily improvements are the key to staggering long-term results.', 'Unknown'],
+  ['The iron never lies to you.', 'Henry Rollins'],
+  ['Show up. Do the work. Repeat.', 'Unknown'],
+  ['Hard work beats talent when talent doesn’t work hard.', 'Tim Notke'],
+  ['Rest is part of the program, not a break from it.', 'Unknown'],
+  ['It’s not whether you get knocked down, it’s whether you get up.', 'Vince Lombardi'],
+  ['The body achieves what the mind believes.', 'Unknown'],
+];
+const FACTS = [
+  'Your gluteus maximus is the largest muscle in your body — which is why hip thrusts and squats are such efficient lifts.',
+  'Soreness (DOMS) usually peaks 1–3 days after a workout. It isn’t lactic acid — that clears within about an hour.',
+  'Early strength gains come mostly from your nervous system learning the movement, not from bigger muscles. That’s why the first weeks feel so fast.',
+  'Muscle is roughly 75% water, and even mild dehydration can hurt performance. Sip water through your session.',
+  'After a hard session, muscle protein synthesis stays elevated for around 24–48 hours — one reason to spread protein across the day.',
+  'Tendons and ligaments adapt more slowly than muscle, so small, steady weight jumps protect your joints.',
+  'Lifting weights increases bone density, which helps protect against fractures later in life.',
+  'Adults who don’t strength-train can lose roughly 3–8% of their muscle mass per decade after age 30.',
+  'Resting 2–3 minutes between heavy sets generally lets you lift more total reps than resting just 60 seconds.',
+  'Training a muscle about twice a week tends to build more muscle than once a week when total volume is equal (Schoenfeld et al., 2016).',
+  'Pound for pound, muscle burns roughly three times more calories at rest than fat does.',
+  'Much of your growth hormone release happens during deep sleep — sleep is a legit training tool.',
+  'You’re stronger lowering a weight than lifting it, so a controlled 2–3 second lowering phase is a free way to make sets count.',
+  'You have 600+ skeletal muscles. Face pulls and rear-delt flys work the small ones behind your shoulders that desk time neglects.',
+  'Research suggests about 1.6 g of protein per kg of body weight per day captures most of the muscle-building benefit (Morton et al., 2018).',
+  'A few lighter ramp-up sets before your first heavy set can make the working weight feel smoother and safer.',
+  'Muscles appear to keep a “memory” — regaining strength after a break is faster than building it the first time.',
+  'Pallof presses train your core to resist rotation — a different job from crunches, and just as important for a stable spine.',
+  'Calves are built for endurance, so higher reps (10–15+) with a full stretch at the bottom tend to work well.',
+  'Consistency beats intensity: three steady sessions a week for a year beats one heroic month.',
+];
+const CHEERS = ['Crushed it', 'Strong work', 'Another one in the bank', 'Session complete', 'Beast mode: done', 'Look at you go'];
+const DAY_EMOJI = { legs: '🦵', pull: '🧗', push: '💪' };
+const FEEL_MSG = {
+  energized: 'Love that energy — a great day to chase a rep PR. 🔥',
+  normal: 'Solid. Stick to the plan and let the numbers climb.',
+  tired: 'Tired days count too. Hold your weights, nail the form, keep it efficient.',
+  sore: 'Warm up a little longer today and skip the PR hunting. Gentle movement helps soreness.',
+};
+const QUESTIONS = [
+  { k: 'days', q: 'How many days a week can you realistically train?', opts: [['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], get: () => String(state.goalDays), set: v => { state.goalDays = +v; } },
+  { k: 'exp', q: 'How long have you been lifting?', opts: [['new', 'Under 6 months'], ['mid', '6 months – 2 years'], ['vet', '2+ years']], get: () => state.exp, set: v => { state.exp = v; } },
+  { k: 'goal', q: 'What’s your main goal right now?', opts: [['muscle', 'Build muscle'], ['strength', 'Get stronger'], ['both', 'Both']], get: () => state.goal, set: v => { state.goal = v; } },
+  { k: 'sleep', q: 'How much do you usually sleep?', opts: [['lt6', 'Under 6 h'], ['67', '6–7 h'], ['78', '7–8 h'], ['8', '8 h+']], get: () => state.sleepAvg, set: v => { state.sleepAvg = v; } },
+  { k: 'protein', q: 'How’s your protein intake?', opts: [['low', 'Barely think about it'], ['ok', 'Decent'], ['dialed', 'Dialed in']], get: () => state.protein, set: v => { state.protein = v; } },
+];
+
+const localMs = () => { const d = new Date(); return d.getTime() - d.getTimezoneOffset() * 60000; };
+const todayStr = () => new Date(localMs()).toISOString().slice(0, 10);
+const weeklyQuote = () => QUOTES[Math.floor((localMs() / DAY_MS - 4) / 7) % QUOTES.length];
+const dailyFact = () => FACTS[(Math.floor(localMs() / DAY_MS) + ui.factOffset) % FACTS.length];
+const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+const todayRec = () => (state.today && state.today.date === todayStr()) ? state.today : null;
+const lowDay = () => { const t = todayRec(); return !!t && (t.energy === 'tired' || t.sleep === 'lt6'); };
+
+function weekStart(d = new Date()) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function countInWeek(ws) { const end = new Date(ws); end.setDate(end.getDate() + 7); return state.sessions.filter(s => { const t = new Date(s.date); return t >= ws && t < end; }).length; }
+const weekCount = () => countInWeek(weekStart());
+function streakWeeks() {
+  let ws = weekStart(), n = 0;
+  for (let i = 0; i < 260; i++) { if (countInWeek(ws) >= state.goalDays) n++; else if (i > 0) break; ws = new Date(ws); ws.setDate(ws.getDate() - 7); }
+  return n;
+}
+function lastOf(id) { for (let i = state.sessions.length - 1; i >= 0; i--) if (state.sessions[i].day === id) return state.sessions[i]; return null; }
+function nextDay() {
+  const ds = state.days.map((d, i) => ({ d, i, t: (lastOf(d.id) ? new Date(lastOf(d.id).date).getTime() : -1) }));
+  ds.sort((a, b) => a.t - b.t || a.i - b.i);
+  return ds[0].d;
+}
+function daysAgo(iso) {
+  const a = new Date(iso); a.setHours(0, 0, 0, 0); const b = new Date(); b.setHours(0, 0, 0, 0);
+  const n = Math.round((b - a) / DAY_MS); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
+}
+function readyList() {
+  return allEx().filter(ex => { if (ex.load === 'bw') return false; const m = emode(ex), h = hist(ex.id, m); return h.length && evaluate(ex, m).action === 'up' && ex[wkey(ex)] <= h[0].w + 0.01; });
+}
+function stalledList() {
+  return allEx().filter(ex => { if (ex.load === 'bw') return false; const m = emode(ex), h = hist(ex.id, m); return h.length && evaluate(ex, m).action === 'down' && ex[wkey(ex)] >= h[0].w - 0.01; });
+}
+
+function suggestions() {
+  const out = [], t = todayRec(), nd = nextDay(), last = lastOf(nd.id), n = state.sessions.length;
+  out.push({ icon: '🎯', title: `Up next: ${nd.name}`, upnext: true,
+    text: last ? `You last trained it ${daysAgo(last.date)}. Keeping the rotation even keeps every muscle group fresh.` : 'You haven’t logged this one yet — a perfect place to start.',
+    label: state.day === nd.id ? null : `Open ${nd.name}`, act: `goday:${nd.id}` });
+
+  if (t && lowDay()) out.push({ icon: '🛌', hot: true, title: 'Low-energy day', text: 'Keep today’s weights where they are, trim to your main lifts, and focus on clean reps. I won’t push weight increases after this session.' });
+  else if (t && t.energy === 'sore') out.push({ icon: '💢', hot: true, title: 'Feeling sore', text: 'Add a few extra warm-up sets, move through a full range of motion, and skip chasing PRs today.' });
+  else if (t && t.energy === 'energized') out.push({ icon: '⚡', title: 'You’re fired up', text: 'Good day to push a main lift for a rep PR — keep form tight and rest fully between heavy sets.' });
+
+  const g = state.goalDays, c = weekCount(), rem = g - c, left = 6 - ((new Date().getDay() + 6) % 7);
+  if (rem <= 0) out.push({ icon: '🏆', title: 'Weekly goal hit', text: `${c}/${g} workouts done this week. Extra sessions are optional — recovery counts too.` });
+  else if (rem >= left + 1) out.push({ icon: '📅', hot: true, title: 'Every day counts this week', text: `${c} of ${g} done with ${left + 1} day${left ? 's' : ''} left including today. A short session beats skipping.`, label: `Open ${nd.name}`, act: `goday:${nd.id}` });
+  else out.push({ icon: '📅', title: `${c} of ${g} workouts this week`, text: `${rem} more to go and ${left + 1} day${left ? 's' : ''} left including today. You’re on track.` });
+
+  const ready = readyList();
+  if (ready.length) out.push({ icon: '⬆️', hot: true, title: `Ready to go heavier (${ready.length})`, text: `${ready.slice(0, 4).map(e => e.name).join(', ')}${ready.length > 4 ? '…' : ''} — you’ve earned the next step up.`, label: 'See Progress', act: 'tab:progress' });
+  const stalled = stalledList();
+  if (stalled.length) out.push({ icon: '🧱', hot: true, title: 'Time to deload', text: `${stalled.slice(0, 3).map(e => e.name).join(', ')} stalled or missed reps repeatedly. Drop about 10%, check sleep and food, then rebuild.`, label: 'See Progress', act: 'tab:progress' });
+
+  if (state.mode === 'hyp' && n >= 6) {
+    const strReady = allEx().filter(ex => { if (!ex.strength) return false; const h = hist(ex.id, 'hyp')[0]; return h && isTop(h, { sets: h.sets, max: h.max }); });
+    if (strReady.length >= 2 || state.goal === 'strength') out.push({ icon: '🏋️', title: 'Try a 5×5 strength block', text: strReady.length >= 2 ? `${strReady.length} of your compound lifts have maxed out the 3×10–12 range. A 4–6 week 5×5 block on those lifts is a great next step (isolation stays 3×10–12).` : 'You want to get stronger — 5×5 on your compound lifts is the classic way. Isolation work stays 3×10–12.', label: 'Switch to 5×5', act: 'mode:str' });
+  }
+  if (state.mode === 'str') {
+    const oldest = (() => { let d = null; for (let i = state.sessions.length - 1; i >= 0 && state.sessions[i].mode === 'str'; i--) d = state.sessions[i].date; return d; })();
+    if (oldest && Date.now() - new Date(oldest) > 35 * DAY_MS) out.push({ icon: '🔄', title: 'Time to cycle back?', text: 'You’ve been in 5×5 for 5+ weeks. Switching back to 3×10–12 for a few weeks lets joints recover and builds muscle.', label: 'Switch to 3×10', act: 'mode:hyp' });
+    else out.push({ icon: '🔥', title: 'Warm up for 5×5', text: 'Before your first heavy set, do 2–3 ramp-up sets (about 50%, 70%, 85% of the working weight) with fewer reps.' });
+  }
+  if (n >= 3 && state.goalDays <= 3) out.push({ icon: '🔁', title: 'Hit each muscle twice a week', text: 'Research suggests training a muscle about twice a week builds more than once. If you can fit a 4th day, repeat Push or Pull as a shorter session.' });
+
+  if (state.sleepAvg === 'lt6' || state.sleepAvg === '67') out.push({ icon: '😴', title: 'Sleep is your free supplement', text: 'Aim for 7–9 hours. Short sleep slows recovery and makes the same weights feel heavier.' });
+  if (state.protein === 'low') out.push({ icon: '🍗', title: 'Protein check', text: 'Aim for about 1.6 g per kg of body weight per day (≈0.7 g per lb), spread over 3–4 meals.' });
+  if (state.exp === 'new') out.push({ icon: '🌱', title: 'Beginner gains are real', text: 'New lifters can often add weight every 1–2 weeks. Prioritise clean form and let the weight follow.' });
+  if (state.exp === 'vet') out.push({ icon: '📈', title: 'Progress takes patience', text: 'Gains come slower with experience. Lean on 5×5 blocks, small jumps, and a planned easy week every 6–8 weeks.' });
+
+  const unanswered = QUESTIONS.filter(q => !q.get()).length;
+  if (unanswered) out.push({ icon: '💬', title: 'Help me coach you', text: `${unanswered} quick question${unanswered > 1 ? 's' : ''} in this tab will make my advice a lot more personal.`, label: 'Answer them', act: 'tab:coach' });
+  return out;
+}
+
+function ring(n, g) {
+  const c = 2 * Math.PI * 22, p = Math.min(1, n / Math.max(1, g));
+  return `<div class="ring ${n >= g ? 'full' : ''}" aria-label="${n} of ${g} workouts this week"><svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" class="bg"/><circle cx="28" cy="28" r="22" class="fg" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p)}"/></svg><span>${n}/${g}</span></div>`;
+}
+const factBtn = () => `<button class="fact" data-action="fact-next"><span class="ico">💡</span><span class="grow"><b>Did you know?</b> ${esc(dailyFact())}</span><i>↻</i></button>`;
+
+function feelCard() {
+  const t = todayRec();
+  const ch = (k, v, l) => `<button class="chip ${t && t[k] === v ? 'sel' : ''}" data-action="feel" data-k="${k}" data-v="${v}">${l}</button>`;
+  const sleep = `<div class="chips wrap">${ch('sleep', 'lt6', '😵 Under 6 h')}${ch('sleep', 'ok', '👍 6–8 h')}${ch('sleep', 'good', '🌙 8 h+')}</div>`;
+  if (!t || !t.energy || ui.editFeel) {
+    return `<section class="card"><div class="name" style="font-size:16px">How are you feeling today?</div><div class="chips wrap" style="margin-top:8px">${ch('energy', 'energized', '⚡ Energized')}${ch('energy', 'normal', '🙂 Normal')}${ch('energy', 'tired', '😴 Tired')}${ch('energy', 'sore', '💢 Sore')}</div><div class="sub" style="margin:2px 0 6px">Sleep last night?</div>${sleep}</section>`;
+  }
+  return `<section class="card"><div class="row between"><div class="grow"><div class="name" style="font-size:15px">${FEEL_MSG[t.energy]}</div>${lowDay() ? '<div class="sub" style="margin-top:3px">I won’t push weight increases after today’s session.</div>' : ''}</div><button class="btn sm" data-action="feel-edit">Change</button></div>${!t.sleep ? `<div class="sub" style="margin:10px 0 6px">Sleep last night?</div>${sleep}` : ''}</section>`;
+}
+
+function viewHero() {
+  const nd = nextDay(), c = weekCount(), g = state.goalDays, st = streakWeeks(), [q, a] = weeklyQuote();
+  const tip = suggestions().find(s => s.hot);
+  const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
+  return `<section class="hero">
+    <div class="row between"><div class="grow"><div class="greet">${greeting()}${state.name ? ', ' + esc(state.name) : ''} 👋</div>
+      <div class="sub">${dayName} · Up next: <b>${DAY_EMOJI[nd.id] || ''} ${esc(nd.name)}</b>${st ? ` · 🔥 ${st}-week streak` : ''}</div></div>${ring(c, g)}</div>
+    <blockquote><p>“${esc(q)}”</p><footer>— ${esc(a)} <span>Quote of the week</span></footer></blockquote>
+  </section>${factBtn()}${feelCard()}${tip ? `<button class="banner tip" data-action="sug" data-act="${esc(tip.act || 'tab:coach')}"><b>${tip.icon} ${esc(tip.title)}</b><span>${esc(tip.text)}</span></button>` : ''}`;
+}
+
+function viewCoach() {
+  let h = `<div class="h2" style="margin-top:4px">Coach says</div>` + suggestions().map(s => `<div class="card sug"><div class="row" style="align-items:flex-start"><span class="ico">${s.icon}</span><div class="grow"><div class="name" style="font-size:15.5px">${esc(s.title)}</div><div class="prose" style="margin-top:3px">${esc(s.text)}</div>${s.label ? `<button class="btn primary sm" style="margin-top:10px" data-action="sug" data-act="${esc(s.act)}">${esc(s.label)}</button>` : ''}</div></div></div>`).join('');
+  h += `<div class="h2">Help me coach you</div><p class="hint" style="margin:0 4px 10px">Answer these and my suggestions get more personal. You can change any answer later.</p>`;
+  h += QUESTIONS.map(Q => `<div class="card"><div class="name" style="font-size:15.5px;margin-bottom:8px">${esc(Q.q)}</div><div class="chips wrap" style="padding-bottom:0">${Q.opts.map(([v, l]) => `<button class="chip ${Q.get() === v ? 'sel' : ''}" data-action="ans" data-k="${Q.k}" data-v="${v}">${esc(l)}</button>`).join('')}</div></div>`).join('');
+  h += `<div class="h2">Did you know?</div>${factBtn()}`;
+  return h;
+}
+
+function onboardSheet() {
+  openSheet(`<h2>Welcome 👋</h2><p class="lead">Two quick things so I can make this feel like yours.</p>
+    <label class="field"><span>What should I call you?</span><input id="ob-name" autocomplete="given-name" value="${esc(state.name)}" placeholder="Your name"></label>
+    <div class="q"><h3>How many days a week do you want to train?</h3><div class="chips wrap">${[2, 3, 4, 5].map(n => `<button class="chip ${state.goalDays === n ? 'sel' : ''}" data-action="ob-days" data-v="${n}">${n}</button>`).join('')}</div></div>
+    <div class="stack"><button class="btn primary" data-action="ob-save">Let’s go</button><button class="btn" data-action="ob-skip">Skip for now</button></div>`);
+}
+
+function confetti() {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#a3e635', '#60a5fa', '#fb923c', '#f472b6', '#fbbf24'];
+  for (let i = 0; i < 44; i++) {
+    const s = document.createElement('i');
+    s.style.left = Math.random() * 100 + '%'; s.style.background = cols[i % cols.length];
+    s.style.animationDelay = Math.random() * 0.5 + 's'; s.style.setProperty('--dx', (Math.random() * 160 - 80) + 'px');
+    box.appendChild(s);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 3400);
+}
+
 /* ───────────────────────── toast / sheets ───────────────────────── */
 let toastT;
 function toast(msg) {
@@ -164,9 +362,10 @@ function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.ove
 /* ───────────────────────── views ───────────────────────── */
 function render() {
   const y = window.scrollY;
-  const v = { train: viewTrain, progress: viewProgress, history: viewHistory, more: viewMore }[ui.tab]();
-  $('#view').innerHTML = v;
-  $('#title').textContent = { train: 'Train', progress: 'Progress', history: 'History', more: 'More' }[ui.tab];
+  const v = { train: viewTrain, coach: viewCoach, progress: viewProgress, history: viewHistory, more: viewMore }[ui.tab]();
+  $('#view').innerHTML = v; ui.pop = null;
+  document.body.dataset.day = state.day;
+  $('#title').textContent = { train: 'Train', coach: 'Coach', progress: 'Progress', history: 'History', more: 'More' }[ui.tab];
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   document.querySelectorAll('.unit button').forEach(b => b.classList.toggle('on', b.dataset.unit === state.unit));
   window.scrollTo(0, y);
@@ -182,8 +381,8 @@ const checkinBanner = () => checkinDue() ? `<button class="banner" data-action="
 function viewTrain() {
   const day = curDay(), dr = state.drafts[day.id];
   const logged = draftLogged(day.id);
-  let h = checkinBanner();
-  h += `<div class="chips">${state.days.map(d => `<button class="chip ${d.id === day.id ? 'on' : ''}" data-action="day" data-id="${d.id}">${esc(d.name)}${draftLogged(d.id) ? ' •' : ''}</button>`).join('')}</div>`;
+  let h = viewHero() + checkinBanner();
+  h += `<div class="chips">${state.days.map(d => `<button class="chip ${d.id === day.id ? 'on' : ''}" data-action="day" data-id="${d.id}">${DAY_EMOJI[d.id] || ''} ${esc(d.name)}${draftLogged(d.id) ? ' •' : ''}</button>`).join('')}</div>`;
   h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
   h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap a circle to log a set at the target reps. Tap again to lower it. Hold to add a rep.'}</p>`;
   h += day.exercises.map(card).join('');
@@ -220,7 +419,7 @@ function card(ex) {
   const sets = Array.from({ length: sc.sets }, (_, i) => {
     const r = reps[i];
     const cls = r == null ? 'empty' : r === 0 ? 'zero' : r < sc.min ? 'low' : 'ok';
-    return `<div class="set ${cls}" data-ex="${ex.id}" data-i="${i}" role="button" aria-label="Set ${i + 1}">${r == null ? `<span>${sc.max}</span>` : r}</div>`;
+    return `<div class="set ${cls}${ui.pop === ex.id + ':' + i ? ' pop' : ''}" data-ex="${ex.id}" data-i="${i}" role="button" aria-label="Set ${i + 1}">${r == null ? `<span>${sc.max}</span>` : r}</div>`;
   }).join('');
 
   const lastLine = last ? `Last: ${bw ? '' : wLabel(last.w) + ' · '}${last.reps.join(' / ')}` : 'No history yet';
@@ -277,7 +476,7 @@ function viewHistory() {
     const vol = s.ex.reduce((n, e) => n + e.reps.reduce((a, r) => a + r * e.w, 0), 0);
     return `<details class="hist"><summary><div class="row between"><div><div class="name">${esc(s.dayName)} <span class="tag">${s.mode === 'str' ? '5×5' : '3×10'}</span></div>
       <div class="sub">${fmtDate(s.date)} · ${s.ex.length} exercises · ${sets} sets${vol ? ` · ${Math.round(toDisp(vol)).toLocaleString()} ${state.unit} volume` : ''}</div></div><span class="sub">▾</span></div></summary>
-      <table class="t"><tr><th>Exercise</th><th>Weight</th><th>Reps</th></tr>${s.ex.map(e => `<tr><td>${esc(e.name)}</td><td>${e.w ? wLabel(e.w) : 'BW'}</td><td>${e.reps.join(' / ')}</td></tr>`).join('')}</table>
+      <table class="t"><tr><th>Exercise</th><th>Weight</th><th>Reps</th></tr>${s.ex.map(e => `<tr><td>${esc(e.name)}${e.pr ? ' 🏆' : ''}</td><td>${e.w ? wLabel(e.w) : 'BW'}</td><td>${e.reps.join(' / ')}</td></tr>`).join('')}</table>
       <div style="padding:10px 0 14px"><button class="btn sm danger" data-action="del-session" data-id="${s.id}">Delete workout</button></div></details>`;
   }).join('');
 }
@@ -285,6 +484,8 @@ const fmtDate = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 's
 
 function viewMore() {
   return `
+  <div class="h2">Profile</div>
+  <button class="btn" data-action="profile">${state.name ? 'Hi, ' + esc(state.name) + ' · ' : ''}Edit name &amp; weekly goal (${state.goalDays} days)</button>
   <div class="h2">Check-in</div>
   <button class="btn" data-action="checkin">Run a progress check-in</button>
   <p class="hint" style="margin:8px 4px">${state.lastCheckin ? 'Last: ' + fmtDate(state.lastCheckin) + '. ' : ''}I’ll prompt you about once a month.</p>
@@ -342,7 +543,7 @@ function tapSet(el) {
   const i = +el.dataset.i, m = emode(ex), sc = scheme(ex, m), d = dex(ex), dr = draftFor(state.day);
   const cur = d.reps[i];
   if (cur == null) {
-    d.reps[i] = sc.max; if (!dr.started) dr.started = new Date().toISOString();
+    d.reps[i] = sc.max; ui.pop = ex.id + ':' + i; if (!dr.started) dr.started = new Date().toISOString();
     startRest(ex); keepAwake();
     try { navigator.vibrate && navigator.vibrate(10); } catch (e) { }
   } else if (cur > 0) d.reps[i] = cur - 1;
@@ -372,6 +573,7 @@ function bumpSet(el) {
 })();
 
 /* ───────────────────────── finish workout → review ───────────────────────── */
+function bestE1(w, reps) { const r = Math.max(0, ...reps); return w && r ? e1rm(w, r) : 0; }
 function finishWorkout() {
   const day = curDay(), dr = state.drafts[day.id];
   if (!dr) return;
@@ -381,25 +583,37 @@ function finishWorkout() {
     const m = emode(ex), sc = scheme(ex, m);
     const reps = Array.from({ length: sc.sets }, (_, i) => d.reps[i] || 0);
     if (!reps.some(r => r > 0)) continue;
-    items.push({ ex, d, rec: { id: ex.id, name: ex.name, w: ex.load === 'bw' ? 0 : d.w, reps, effort: d.effort || 'good', m, sets: sc.sets, min: sc.min, max: sc.max } });
+    const w = ex.load === 'bw' ? 0 : d.w;
+    const prev = hist(ex.id).reduce((b, s) => Math.max(b, bestE1(s.w, s.reps)), 0);
+    const pr = w > 0 && prev > 0 && bestE1(w, reps) > prev * 1.001;
+    items.push({ ex, d, rec: { id: ex.id, name: ex.name, w, reps, effort: d.effort || 'good', m, sets: sc.sets, min: sc.min, max: sc.max, pr: pr || undefined } });
   }
   if (!items.length) return toast('Log at least one set first');
+  const low = lowDay(), before = weekCount();
   state.sessions.push({ id: uid(), date: new Date().toISOString(), day: day.id, dayName: day.name, mode: state.mode, ex: items.map(i => i.rec) });
   items.forEach(i => { if (i.ex.load !== 'bw') i.ex[i.rec.m === 'str' ? 'wStr' : 'wHyp'] = i.d.w; });
   delete state.drafts[day.id];
   save();
 
+  const after = weekCount(), goalHit = before < state.goalDays && after >= state.goalDays;
   const recs = items.map(i => ({ ex: i.ex, key: i.rec.m === 'str' ? 'wStr' : 'wHyp', rec: evaluate(i.ex, i.rec.m) }));
   const sets = items.reduce((n, i) => n + i.rec.reps.filter(r => r > 0).length, 0);
+  const prs = items.filter(i => i.rec.pr).map(i => i.ex.name);
   const actionable = recs.filter(r => r.rec.action === 'up' || r.rec.action === 'down');
+  const cheer = CHEERS[state.sessions.length % CHEERS.length] + (state.name ? ', ' + esc(state.name) : '') + '!';
   ui.pending = recs;
-  openSheet(`<h2>Workout saved ✓</h2><p class="lead">${items.length} exercise${items.length === 1 ? '' : 's'} · ${sets} set${sets === 1 ? '' : 's'}. Here’s what I suggest for next time:</p>
+  openSheet(`<h2>${cheer} 🎉</h2><p class="lead">${items.length} exercise${items.length === 1 ? '' : 's'} · ${sets} set${sets === 1 ? '' : 's'} logged.</p>
+    ${prs.length ? `<div class="coach up" style="margin:0 0 10px">🏆 <b>New PR${prs.length > 1 ? 's' : ''}:</b> ${esc(prs.join(', '))}</div>` : ''}
+    ${goalHit ? `<div class="coach up" style="margin:0 0 10px">🔥 <b>Weekly goal hit</b> — ${after}/${state.goalDays} workouts this week!</div>` : ''}
+    ${low ? `<div class="coach warn" style="margin:0 0 10px">Low-energy day, so I’ve left weight increases unticked. Tick them if you disagree.</div>` : ''}
+    <p class="lead" style="margin-bottom:4px">Here’s what I suggest for next time:</p>
     ${recs.map((r, i) => {
       const { action, title, why } = r.rec;
-      const ctl = (action === 'up' || action === 'down') ? `<input type="checkbox" data-i="${i}" checked aria-label="Apply">` : `<span style="width:26px;flex:0 0 auto"></span>`;
+      const ctl = (action === 'up' || action === 'down') ? `<input type="checkbox" data-i="${i}" ${(low && action === 'up') ? '' : 'checked'} aria-label="Apply">` : `<span style="width:26px;flex:0 0 auto"></span>`;
       return `<div class="rev">${ctl}<div class="grow"><div class="name" style="font-size:15.5px">${esc(r.ex.name)}</div><div class="big ${action === 'up' || action === 'down' ? action : ''}" style="font-weight:700;font-size:14.5px">${esc(title)}</div><div class="why">${esc(why)}</div></div></div>`;
     }).join('')}
     <div class="stack" style="margin-top:14px"><button class="btn primary" data-action="review-apply">${actionable.length ? 'Apply checked changes' : 'Done'}</button></div>`);
+  confetti();
   render();
 }
 function applyReview() {
@@ -587,7 +801,30 @@ document.addEventListener('click', e => {
     }
     case 'ci-done': checkinResults(); break;
     case 'ci-apply': { const r = ci.recs[+t.dataset.i]; r.fn(); save(); t.textContent = 'Applied ✓'; t.disabled = true; render(); break; }
-    case 'ci-finish': state.lastCheckin = new Date().toISOString(); state.checkins.push({ date: state.lastCheckin, answers: { feel: ci.feel, pain: ci.pain, sleep: ci.sleep, goal: ci.goal } }); save(); closeSheet(); render(); break;
+    case 'ci-finish': if (ci.goal) state.goal = ci.goal; state.lastCheckin = new Date().toISOString(); state.checkins.push({ date: state.lastCheckin, answers: { feel: ci.feel, pain: ci.pain, sleep: ci.sleep, goal: ci.goal } }); save(); closeSheet(); render(); break;
+    case 'fact-next': ui.factOffset++; render(); break;
+    case 'feel': {
+      const d = todayRec() || { date: todayStr() };
+      state.today = Object.assign({}, d, { date: todayStr(), [t.dataset.k]: t.dataset.v });
+      if (t.dataset.k === 'energy') ui.editFeel = false;
+      save(); render(); break;
+    }
+    case 'feel-edit': ui.editFeel = true; render(); break;
+    case 'ans': { const Q = QUESTIONS.find(q => q.k === t.dataset.k); if (Q) { Q.set(t.dataset.v); save(); render(); toast('Got it ✓'); } break; }
+    case 'sug': {
+      const [k, v] = t.dataset.act.split(':');
+      if (k === 'goday') { state.day = v; ui.tab = 'train'; }
+      else if (k === 'tab') ui.tab = v;
+      else if (k === 'mode') {
+        if (Object.keys(state.drafts).some(draftLogged)) { toast('Finish or discard your current workout first'); break; }
+        state.mode = v; state.drafts = {}; ui.tab = 'train';
+      }
+      save(); window.scrollTo(0, 0); render(); break;
+    }
+    case 'profile': onboardSheet(); break;
+    case 'ob-days': state.goalDays = +t.dataset.v; { const nm = $('#ob-name'); if (nm) state.name = nm.value.trim(); } save(); onboardSheet(); break;
+    case 'ob-save': { const nm = $('#ob-name'); if (nm) state.name = nm.value.trim(); state.onboarded = true; save(); closeSheet(); render(); toast(state.name ? `Nice to meet you, ${state.name}!` : 'Saved'); break; }
+    case 'ob-skip': state.onboarded = true; save(); closeSheet(); break;
     case 'export': exportData(); break;
     case 'import': $('#import-file').click(); break;
     case 'reset': if (confirm('Erase ALL workouts and settings on this device?') && confirm('Really erase everything? This cannot be undone.')) { state = defaults(); save(); render(); toast('Reset'); } break;
@@ -599,7 +836,9 @@ document.addEventListener('keydown', e => {
 });
 
 /* ───────────────────────── boot ───────────────────────── */
+if (!Object.keys(state.drafts).some(draftLogged)) state.day = nextDay().id;
 render();
+if (!state.onboarded) setTimeout(onboardSheet, 600);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
 if (Object.keys(state.drafts).some(draftLogged)) keepAwake();
