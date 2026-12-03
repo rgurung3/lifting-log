@@ -14,7 +14,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
    wHyp = your logged 3×10 weight, wStr = adjusted 5×5 weight (kg, per-hand where noted).
    Only strength:true lifts go heavy in 5×5 mode; everything else stays 3×10–12 range.   */
 const E = o => {
-  const e = Object.assign({ sets: 3, kind: 'accessory', load: 'total', perSide: false, strength: false, inc: 2.5, isNew: false, note: '', min: 10, max: 12 }, o);
+  const e = Object.assign({ sets: 3, kind: 'accessory', load: 'total', perSide: false, strength: false, inc: 2.5, isNew: false, note: '', min: 10, max: 12, secs: false }, o);
   if (e.wStr == null) e.wStr = e.wHyp;
   return e;
 };
@@ -54,13 +54,13 @@ function defaults() {
         E({ id: 'facepull', name: 'Face Pulls', wHyp: 20, min: 12, max: 15 }),
       ] },
     ],
-    sessions: [], drafts: {}, lastCheckin: null, checkins: [], shelf: {},
+    sessions: [], drafts: {}, lastCheckin: null, checkins: [], shelf: {}, programId: 'main', programs: {}, catchDone: [],
     name: '', goalDays: 3, exp: null, sleepAvg: null, protein: null, goal: null, onboarded: false, today: null,
   };
 }
 
 let state = load();
-const ui = { tab: 'train', factOffset: 0, pop: null, editFeel: false, qIndex: 0, qOffset: 0, story: null, quotes: [], chat: null };
+const ui = { fromSearch: false, search: null, tab: 'train', factOffset: 0, pop: null, editFeel: false, qIndex: 0, qOffset: 0, story: null, quotes: [], chat: null };
 
 function load() {
   try {
@@ -73,12 +73,12 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catc
 
 /* ───────────────────────── model helpers ───────────────────────── */
 const allEx = () => state.days.flatMap(d => d.exercises);
-const findEx = id => allEx().find(e => e.id === id);
+const findEx = id => allEx().find(e => e.id === id) || (state.shelf || {})[id];
 const curDay = () => state.days.find(d => d.id === state.day) || state.days[0];
 const emode = ex => (state.mode === 'str' && ex.strength && ex.load !== 'bw') ? 'str' : 'hyp';
 const wkey = ex => emode(ex) === 'str' ? 'wStr' : 'wHyp';
 const scheme = (ex, m) => m === 'str' ? { sets: 5, min: 5, max: 5 } : { sets: ex.sets, min: ex.min, max: ex.max };
-const rangeLabel = sc => `${sc.sets} × ${sc.min === sc.max ? sc.max : sc.min + '–' + sc.max}`;
+const rangeLabel = (sc, ex) => `${sc.sets} × ${sc.min === sc.max ? sc.max : sc.min + '–' + sc.max}${ex && ex.secs ? ' sec' : ''}`;
 
 /* units — everything is stored in kg; display/entry follows the toggle */
 const toDisp = kg => state.unit === 'kg' ? kg : kg * LB;
@@ -92,7 +92,7 @@ const stepW = (ex, kg, dir) => fromDisp(Math.max(0, rnd(toDisp(kg), quant()) + d
 const scaleW = (kg, f) => fromDisp(Math.max(0, rnd(toDisp(kg) * f, state.unit === 'kg' ? 0.5 : 1)));
 const wLabel = kg => `${fmtW(kg)} ${state.unit}`;
 
-const draftFor = id => (state.drafts[id] ||= { started: null, ex: {} });
+const draftFor = id => (state.drafts[id] ||= { started: null, ex: {}, extra: [] });
 function dex(ex) {
   const dr = draftFor(state.day);
   return (dr.ex[ex.id] ||= { w: ex[wkey(ex)], reps: [], effort: 'good' });
@@ -128,8 +128,10 @@ function evaluate(ex, m) {
   const prevTop = streak[1] && isTop(streak[1], { sets: streak[1].sets, min: streak[1].min, max: streak[1].max });
 
   if (ex.load === 'bw') {
-    if (top && eff !== 'hard') return { action: 'info', title: 'Ready to progress', why: `You hit ${sc.max} on every set. Add reps, slow the tempo, or hold a weight.` };
-    return { action: 'hold', title: 'Add reps', why: `Aim for ${sc.max} reps on every set.` };
+    const ok = l.simple ? (eff === 'easy' || (!!prevTop && eff !== 'hard')) : eff !== 'hard';
+    if (top && ok) return { action: 'info', title: 'Ready to progress', why: `You hit ${sc.max}${ex.secs ? ' seconds' : ''} on every set. Add more, slow the tempo, or try a harder version (tap the chips on the card).` };
+    if (top) return { action: 'hold', title: 'Repeat once', why: 'Nice — you hit your target. Do it once more and if it still feels solid, try a harder version. Felt easy? Mark it Easy to move up sooner.' };
+    return { action: 'hold', title: ex.secs ? 'Build time' : 'Add reps', why: `Aim for ${sc.max}${ex.secs ? ' seconds' : ' reps'} on every set.` };
   }
   const enough = l.simple ? (eff === 'easy' || (!!prevTop && eff !== 'hard')) : (eff !== 'hard' || prevTop);
   if (top && enough) {
@@ -302,10 +304,118 @@ const GROUPS = [
     V('machlat', 'Lateral Raise Machine', 'Machine', { start: 20, min: 12, max: 15 }),
   ] },
 ];
+// ── more gym options (so every muscle has good choices) ──
+const gv = id => GROUPS.find(g => g.id === id).variants;
+gv('ohp').push(
+  V('landmine', 'Landmine Press', 'Barbell', { ...C, start: 20, note: 'reps per arm · one end of the bar in a corner' }),
+  V('pikepu', 'Pike Push-ups', 'Bodyweight', { ...C, load: 'bw', min: 6, max: 10, note: 'hips high, head toward the floor' }));
+gv('thrust').push(V('kickback', 'Cable Glute Kickback', 'Cable', { start: 10, note: 'reps per leg' }));
+GROUPS.push(
+  { id: 'chestfly', name: 'Chest fly', variants: [V('cablefly', 'Cable Fly', 'Cable', { start: 7.5 }), V('pecdeck', 'Pec Deck Machine', 'Machine', { start: 30 }), V('dbfly', 'Dumbbell Fly', 'Dumbbell', { load: 'hand', start: 5 })] },
+  { id: 'frontdelt', name: 'Front delts', variants: [V('frontraise', 'Dumbbell Front Raise', 'Dumbbell', { load: 'hand', start: 5, min: 12, max: 15 }), V('cablefront', 'Cable Front Raise', 'Cable', { start: 5, min: 12, max: 15 }), V('plateraise', 'Plate Front Raise', 'Dumbbell', { start: 5, min: 10, max: 12, note: 'hold a weight plate' })] },
+  { id: 'traps', name: 'Traps', variants: [V('dbshrug', 'Dumbbell Shrugs', 'Dumbbell', { load: 'hand', start: 12.5, min: 12, max: 15 }), V('bbshrug', 'Barbell Shrugs', 'Barbell', { start: 40, min: 10, max: 15 })] },
+  { id: 'forearms', name: 'Forearms & grip', variants: [V('wristcurl', 'Wrist Curl', 'Dumbbell', { load: 'hand', start: 5, min: 12, max: 15 }), V('revcurl', 'Reverse Curl', 'Barbell', { start: 5, min: 10, max: 12, note: 'plates only — plus the bar' }), V('farmer', 'Farmer’s Carry', 'Dumbbell', { load: 'hand', start: 15, min: 20, max: 40, note: 'steps — hold heavy dumbbells' })] },
+  { id: 'legext', name: 'Quad isolation', variants: [V('legext', 'Leg Extension (machine)', 'Machine', { start: 30 }), V('sissy', 'Sissy Squat', 'Bodyweight', { load: 'bw', min: 6, max: 10, note: 'hold a support' })] },
+);
+
+// ── beginner library: bodyweight first, low-impact options on every card ──
+const bv = (id, name, eq, o) => V(id, name, eq, Object.assign({ load: 'bw', min: 10, max: 15 }, o));
+const secs = o => Object.assign({ min: 20, max: 40, secs: true }, o);
+GROUPS.push(
+  { id: 'bsquat', name: 'Beginner squats', lvl: 'beginner', variants: [
+    bv('chairsq', 'Chair Squat (sit-to-stand)', 'Bodyweight', { note: 'sit down and stand up with control' }),
+    bv('sumosq', 'Sumo Squat', 'Bodyweight', { note: 'wide stance, toes turned out, knees over toes' }),
+    bv('bwsquat', 'Bodyweight Squat', 'Bodyweight', { note: 'feet shoulder-width, chest up' }),
+    V('lightgoblet', 'Goblet Squat (light dumbbell)', 'Dumbbell', { start: 5, min: 10, max: 15, inc: 1.25, note: 'hold one light dumbbell at your chest' }),
+    bv('squatjump', 'Squat Jumps', 'Bodyweight', { min: 6, max: 10, note: 'higher impact — build up to it' })] },
+  { id: 'blunge', name: 'Beginner lunges', lvl: 'beginner', variants: [
+    bv('bwrevlunge', 'Reverse Lunge', 'Bodyweight', { min: 8, max: 12, note: 'step back, lower the back knee · reps per leg' }),
+    bv('bwsplit', 'Split Squat (stationary)', 'Bodyweight', { min: 8, max: 12, note: 'reps per leg' }),
+    bv('sidelunge', 'Side Lunge', 'Bodyweight', { min: 8, max: 12, note: 'reps per leg' }),
+    bv('bwstepup', 'Step-ups (low step)', 'Bodyweight', { min: 8, max: 12, note: 'reps per leg' })] },
+  { id: 'bglute', name: 'Beginner glutes', lvl: 'beginner', variants: [
+    bv('bgluteb', 'Glute Bridge', 'Bodyweight', { min: 12, max: 20, note: 'squeeze glutes at the top' }),
+    bv('slglutebridge', 'Single-Leg Glute Bridge', 'Bodyweight', { min: 8, max: 12, note: 'reps per leg' }),
+    bv('bridgemarch', 'Glute Bridge March', 'Bodyweight', { min: 8, max: 12, note: 'hips stay level' }),
+    bv('benchthrust', 'Bench Hip Thrust (bodyweight)', 'Bodyweight', { min: 10, max: 15, note: 'upper back on a bench' })] },
+  { id: 'bsideleg', name: 'Beginner side-leg work', lvl: 'beginner', variants: [
+    bv('sidelegraise', 'Lying Side Leg Raise', 'Bodyweight', { note: 'lift the top leg without rolling back · reps per leg' }),
+    bv('clamshell', 'Clamshell', 'Bodyweight', { note: 'knees bent, open like a clam · reps per leg' }),
+    bv('standsidelift', 'Standing Side Leg Lift', 'Bodyweight', { note: 'hold a wall for balance · reps per leg' })] },
+  { id: 'bcalf', name: 'Beginner calves', lvl: 'beginner', variants: [bv('bwcalf', 'Calf Raises', 'Bodyweight', { min: 12, max: 20, note: 'rise onto your toes, lower slowly' })] },
+  { id: 'jacks', name: 'Jacks', lvl: 'beginner', variants: [
+    bv('jumpingjack', 'Jumping Jacks', 'Bodyweight', secs({ note: 'too much impact? swap to Step Jacks' })),
+    bv('stepjack', 'Step Jacks (low-impact)', 'Bodyweight', secs({ note: 'step out instead of jumping' }))] },
+  { id: 'climb', name: 'Mountain climbers', lvl: 'beginner', variants: [
+    bv('mtnclimber', 'Mountain Climbers', 'Bodyweight', secs({ note: 'hands under shoulders, drive knees toward chest' })),
+    bv('slowclimber', 'Slow Mountain Climbers', 'Bodyweight', secs({ note: 'control over speed' })),
+    bv('inclineclimber', 'Incline Mountain Climbers', 'Bodyweight', secs({ note: 'hands on a bench or step — easier on wrists' }))] },
+  { id: 'knees', name: 'Running in place', lvl: 'beginner', variants: [
+    bv('highknees', 'High Knees', 'Bodyweight', secs({ note: 'run in place, knees to hip height' })),
+    bv('march', 'March in Place (low-impact)', 'Bodyweight', secs({ note: 'knees up, no jumping' })),
+    bv('buttkicks', 'Butt Kicks', 'Bodyweight', secs({ note: 'heels toward glutes' }))] },
+  { id: 'latcard', name: 'Side-to-side cardio', lvl: 'beginner', variants: [
+    bv('skaters', 'Skaters', 'Bodyweight', secs({ note: 'hop side to side, land softly' })),
+    bv('lateralshuffle', 'Lateral Shuffle', 'Bodyweight', secs({ note: 'low athletic stance' })),
+    bv('sidestep', 'Side Steps (low-impact)', 'Bodyweight', secs({ note: 'step out and back' }))] },
+  { id: 'bplank', name: 'Planks', lvl: 'beginner', variants: [
+    bv('kneeplank', 'Knee Plank', 'Bodyweight', secs({ min: 15, max: 30, note: 'forearms and knees down, straight line' })),
+    bv('fullplank', 'Plank (toes)', 'Bodyweight', secs({ min: 15, max: 40, note: 'forearms down, body in a straight line' })),
+    bv('plankTaps', 'Plank Shoulder Taps', 'Bodyweight', { min: 8, max: 12, note: 'reps per side · hips steady' })] },
+  { id: 'bcore', name: 'Beginner core & back', lvl: 'beginner', variants: [
+    bv('bdeadbug', 'Dead Bugs', 'Bodyweight', { min: 8, max: 12, note: 'lower back stays down · reps per side' }),
+    bv('bbirddog', 'Bird Dog', 'Bodyweight', { min: 8, max: 12, note: 'opposite arm and leg · reps per side' }),
+    bv('superman', 'Superman', 'Bodyweight', { min: 10, max: 15, note: 'lift arms and legs a little, squeeze back and glutes' }),
+    bv('heeltaps', 'Heel Taps', 'Bodyweight', { min: 12, max: 20, note: 'reps per side' })] },
+  { id: 'pushprog', name: 'Push-up progression', lvl: 'beginner', variants: [
+    bv('wallpushup', 'Wall Push-ups', 'Bodyweight', { min: 10, max: 15, note: 'easiest' }),
+    bv('inclinepushup', 'Incline Push-ups', 'Bodyweight', { min: 8, max: 15, note: 'hands on a bench or counter' }),
+    bv('kneepushup', 'Knee Push-ups', 'Bodyweight', { min: 8, max: 15 }),
+    bv('fullpushup', 'Full Push-ups', 'Bodyweight', { min: 5, max: 12 })] },
+  { id: 'bpull', name: 'Beginner upper back', lvl: 'beginner', variants: [
+    bv('snowangel', 'Reverse Snow Angels', 'Bodyweight', { min: 8, max: 12, note: 'lie face down, sweep arms slowly' }),
+    V('bandrow', 'Band Row', 'Band', { load: 'bw', min: 10, max: 15, note: 'resistance band around a sturdy post' })] },
+  { id: 'bshoulder', name: 'Beginner shoulders', lvl: 'beginner', variants: [
+    V('lightohp', 'Shoulder Press (light dumbbells)', 'Dumbbell', { load: 'hand', start: 2.5, inc: 1.25, min: 10, max: 15, note: 'optional — light dumbbells or water bottles' }),
+    V('lightlat', 'Lateral Raise (light)', 'Dumbbell', { load: 'hand', start: 2.5, inc: 1.25, min: 10, max: 15 }),
+    V('lightfront', 'Front Raise (light)', 'Dumbbell', { load: 'hand', start: 2.5, inc: 1.25, min: 10, max: 15 })] },
+  { id: 'bstretch', name: 'Stretch & mobility', lvl: 'beginner', variants: [
+    bv('catcow', 'Cat-Cow', 'Bodyweight', { sets: 2, min: 8, max: 12, note: 'slow, breathe with the movement' }),
+    bv('childpose', 'Child’s Pose', 'Bodyweight', secs({ sets: 2, note: 'sit back toward your heels, breathe' })),
+    bv('hipflexor', 'Kneeling Hip Flexor Stretch', 'Bodyweight', secs({ sets: 2, note: 'per side' })),
+    bv('hamstretch', 'Hamstring Stretch', 'Bodyweight', secs({ sets: 2, note: 'per leg, no bouncing' })),
+    bv('figure4', 'Figure-4 Glute Stretch', 'Bodyweight', secs({ sets: 2, note: 'per side' }))] },
+);
+['plank', 'sideplank', 'hollow'].forEach(id => { const v = GROUPS.flatMap(g => g.variants).find(x => x.id === id); if (v) v.secs = true; });
+
+const FOCUS = { hpress: 'Chest', ipress: 'Upper chest', ohp: 'Shoulders', squat: 'Quads & glutes', thrust: 'Glutes', split: 'Quads & glutes', hinge: 'Hamstrings & glutes', calf: 'Calves', legcurl: 'Hamstrings', adduct: 'Inner & outer thighs', pallof: 'Core (anti-rotation)', abs: 'Abs', core: 'Core', vpull: 'Lats', row: 'Mid back & lats', reardelt: 'Rear delts', facepull: 'Rear delts & upper back', biceps: 'Biceps', triceps: 'Triceps', lateral: 'Side delts', chestfly: 'Chest', frontdelt: 'Front delts', traps: 'Traps', forearms: 'Forearms & grip', legext: 'Quads', bsquat: 'Legs & glutes', blunge: 'Legs & glutes', bglute: 'Glutes', bsideleg: 'Outer hips & glutes', bcalf: 'Calves', jacks: 'Cardio', climb: 'Cardio & core', knees: 'Cardio', latcard: 'Cardio & legs', bplank: 'Core', bcore: 'Core & back', pushprog: 'Chest, shoulders & triceps', bpull: 'Upper back', bshoulder: 'Shoulders', bstretch: 'Flexibility' };
+
+// Muscle finder (type-ahead). Order matters: specific muscles first, composite ones (arms, legs) last.
+const MUSCLES = [
+  { id: 'shoulders', label: 'Shoulders', alias: ['shoulder', 'delts', 'delt', 'deltoids', 'side delts', 'rear delts', 'front delts'], groups: ['ohp', 'lateral', 'reardelt', 'facepull', 'frontdelt', 'bshoulder'], top: ['shoulder', 'lateral', 'rear', 'facepull'], tip: 'Cover all three heads: a press (front), lateral raises (side) and reverse flys or face pulls (rear). Two or three exercises is plenty.' },
+  { id: 'chest', label: 'Chest', alias: ['pecs', 'pec', 'upper chest'], groups: ['hpress', 'ipress', 'chestfly', 'pushprog'], top: ['dbbench', 'incline', 'cablefly', 'pushup'], tip: 'Pair a flat press with an incline press for the upper chest, and optionally finish with a fly.' },
+  { id: 'back', label: 'Back', alias: ['lats', 'lat', 'upper back', 'mid back', 'rows'], groups: ['vpull', 'row', 'bpull'], top: ['latpd', 'latrow', 'sarow', 'facepull'], tip: 'Mix a vertical pull (pulldown or pull-up) with a row so you train both the lats and the mid-back.' },
+  { id: 'biceps', label: 'Biceps', alias: ['bicep', 'curls'], groups: ['biceps'], top: ['dbcurl', 'hammer', 'ezcurl', 'inclinecurl'], tip: 'A standard curl plus a hammer curl covers the biceps and the forearm muscles beside them.' },
+  { id: 'triceps', label: 'Triceps', alias: ['tricep', 'pushdown'], groups: ['triceps'], top: ['pushdown', 'ohtri', 'skull', 'dips'], tip: 'Triceps are about two thirds of your upper arm. Include an overhead movement to train the long head.' },
+  { id: 'quads', label: 'Quads', alias: ['quad', 'quadriceps', 'thighs', 'front thighs'], groups: ['squat', 'split', 'legext', 'bsquat', 'blunge'], top: ['squat', 'legpress', 'bss', 'legext'], tip: 'Squat patterns and lunges do most of the work; a leg extension finishes the quads.' },
+  { id: 'hamstrings', label: 'Hamstrings', alias: ['hamstring', 'hammies', 'back of legs'], groups: ['hinge', 'legcurl'], top: ['rdl', 'lyingcurl', 'bbrdl', 'hamcurl'], tip: 'Use one hip hinge (Romanian deadlift) and one curl to train the hamstrings at both the hip and the knee.' },
+  { id: 'glutes', label: 'Glutes', alias: ['glute', 'butt', 'booty', 'hips'], groups: ['thrust', 'split', 'bglute', 'bsideleg'], top: ['hipthrust', 'bss', 'kickback', 'glutebridge'], tip: 'Hip thrusts or bridges plus a split squat or lunge make a complete glute session.' },
+  { id: 'calves', label: 'Calves', alias: ['calf'], groups: ['calf', 'bcalf'], top: ['machcalf', 'calf', 'seatedcalf', 'bwcalf'], tip: 'Calves respond to higher reps (10–20) and a full stretch at the bottom of every rep.' },
+  { id: 'core', label: 'Core & abs', alias: ['abs', 'core', 'abdominals', 'obliques', 'six pack', 'stomach', 'abdominal'], groups: ['abs', 'core', 'pallof', 'bplank', 'bcore'], top: ['deadbug', 'plank', 'cablecrunch', 'pallof'], tip: 'Train core for stability (planks, dead bugs) as well as bending (crunches).' },
+  { id: 'lowerback', label: 'Lower back', alias: ['low back', 'spine', 'erectors'], groups: ['hinge', 'bcore'], top: ['backext', 'bbrdl', 'birddog', 'superman'], tip: 'Build it with hinges and back extensions. Keep reps slow and controlled, never jerk the weight.' },
+  { id: 'traps', label: 'Traps', alias: ['trap', 'upper traps', 'neck'], groups: ['traps'], top: ['dbshrug', 'bbshrug'], tip: 'Shrugs with a pause at the top work well. Rows and face pulls train the traps too.' },
+  { id: 'forearms', label: 'Forearms', alias: ['forearm', 'grip', 'wrists'], groups: ['forearms'], top: ['wristcurl', 'revcurl', 'farmer'], tip: 'Heavy rows and carries already train grip. Wrist and reverse curls add direct work.' },
+  { id: 'thighs', label: 'Inner & outer thighs', alias: ['inner thigh', 'outer thigh', 'adductors', 'abductors', 'abductor', 'adductor'], groups: ['adduct', 'bsideleg'], top: ['adductor', 'abductor', 'sidelegraise', 'clamshell'], tip: 'Side-lying leg raises and clamshells strengthen the outer hip; adduction work trains the inner thigh.' },
+  { id: 'arms', label: 'Arms', alias: ['arm'], groups: ['biceps', 'triceps', 'forearms'], top: ['dbcurl', 'pushdown', 'hammer', 'ohtri'], tip: 'Aim for roughly equal biceps and triceps work.' },
+  { id: 'legs', label: 'Legs', alias: ['leg', 'lower body'], groups: ['squat', 'split', 'hinge', 'thrust', 'legcurl', 'calf', 'legext', 'adduct', 'bsquat', 'blunge'], top: ['squat', 'rdl', 'bss', 'legpress'], tip: 'Cover a squat, a hinge and a single-leg exercise, then add curls or calves if you have time.' },
+  { id: 'cardio', label: 'Cardio', alias: ['hiit', 'conditioning', 'jumping', 'aerobic', 'warm up', 'warmup'], groups: ['jacks', 'climb', 'knees', 'latcard'], top: ['jumpingjack', 'mtnclimber', 'highknees', 'skaters'], tip: 'Short bursts of 20–40 seconds with 30–45 seconds rest are a good start. Every card has a low-impact swap.' },
+  { id: 'stretch', label: 'Stretching', alias: ['stretch', 'mobility', 'flexibility', 'cool down', 'cooldown'], groups: ['bstretch'], top: ['catcow', 'childpose', 'hipflexor', 'hamstretch'], tip: 'Hold each stretch 20–40 seconds, breathe slowly and never bounce.' },
+];
+
 const SPEC = {}, GROUP_OF = {};
-GROUPS.forEach(g => g.variants.forEach(v => { SPEC[v.id] = v; GROUP_OF[v.id] = g.id; }));
+GROUPS.forEach(g => { g.focus = FOCUS[g.id] || g.name; g.variants.forEach(v => { v.focus = g.focus; v.lvl = g.lvl || 'gym'; SPEC[v.id] = v; GROUP_OF[v.id] = g.id; }); });
 const groupById = id => GROUPS.find(g => g.id === id);
-const inProgram = id => allEx().some(e => e.id === id);
+const inProgram = id => allEx().some(e => e.id === id) || Object.values(state.drafts).some(dr => (dr.extra || []).includes(id));
 const roundW = w => w < 10 ? Math.round(w / 1.25) * 1.25 : Math.round(w / 2.5) * 2.5;
 
 // Estimate a start weight (kg) for `spec`, converting from `src` (the lift being replaced) when we can.
@@ -322,7 +432,7 @@ function startFor(spec, src) {
 function buildFromSpec(spec, src) {
   const sw = startFor(spec, src);
   return E({ id: spec.id, name: spec.name, kind: spec.kind || 'accessory', load: spec.load || 'total', perSide: !!spec.perSide, strength: !!spec.strength,
-    wHyp: sw.wHyp, wStr: sw.wStr, inc: spec.inc || 2.5, min: spec.min || 10, max: spec.max || 12, note: spec.note || '', bar: spec.bar || 0 });
+    wHyp: sw.wHyp, wStr: sw.wStr, inc: spec.inc || 2.5, min: spec.min || 10, max: spec.max || 12, note: spec.note || '', bar: spec.bar || 0, sets: spec.sets || 3, secs: !!spec.secs });
 }
 const eqOf = ex => (SPEC[ex.id] || {}).eq || '';
 const swapOptions = id => { const g = groupById(GROUP_OF[id]); return g ? g.variants.filter(v => v.id !== id && !inProgram(v.id)) : []; };
@@ -346,9 +456,9 @@ function swapSheet(id) {
 const QUICK = {
   hpress: [['dbbench', 'Dumbbell'], ['bbbench', 'Barbell'], ['machchest', 'Machine'], ['pushup', 'Bodyweight']],
   ipress: [['incline', 'Dumbbell'], ['bbincline', 'Barbell'], ['machincline', 'Machine']],
-  ohp: [['shoulder', 'Dumbbell'], ['bbohp', 'Barbell'], ['machshoulder', 'Machine']],
+  ohp: [['shoulder', 'Dumbbell'], ['bbohp', 'Barbell'], ['machshoulder', 'Machine'], ['landmine', 'Landmine'], ['pikepu', 'Pike push-up']],
   squat: [['squat', 'Barbell'], ['goblet', 'Goblet'], ['legpress', 'Leg press'], ['smithsq', 'Smith']],
-  thrust: [['hipthrust', 'Barbell'], ['dbthrust', 'Dumbbell'], ['machthrust', 'Machine'], ['glutebridge', 'Bodyweight']],
+  thrust: [['hipthrust', 'Barbell'], ['dbthrust', 'Dumbbell'], ['machthrust', 'Machine'], ['glutebridge', 'Bodyweight'], ['kickback', 'Kickback']],
   split: [['bss', 'Dumbbell'], ['bbbss', 'Barbell'], ['smithsplit', 'Smith'], ['revlunge', 'Lunge']],
   hinge: [['rdl', 'Dumbbell'], ['bbrdl', 'Barbell'], ['slrdl', 'Single-leg']],
   calf: [['calf', 'Dumbbell'], ['machcalf', 'Machine'], ['seatedcalf', 'Seated'], ['slcalf', 'Bodyweight']],
@@ -364,9 +474,28 @@ const QUICK = {
   biceps: [['bbcurl', 'Barbell'], ['ezcurl', 'EZ bar'], ['dbcurl', 'Dumbbell'], ['cablecurl', 'Cable'], ['hammer', 'Hammer'], ['crosshammer', 'Cross-body'], ['ropehammer', 'Rope']],
   triceps: [['ohtri', 'Overhead DB'], ['ohcable', 'Overhead cable'], ['pushdown', 'Rope'], ['barpushdown', 'Bar'], ['skull', 'Skull crusher'], ['cgbench', 'Close-grip'], ['dips', 'Dips']],
   lateral: [['lateral', 'Dumbbell'], ['cablelat', 'Cable'], ['machlat', 'Machine']],
+  chestfly: [['cablefly', 'Cable'], ['pecdeck', 'Pec deck'], ['dbfly', 'Dumbbell']],
+  frontdelt: [['frontraise', 'Dumbbell'], ['cablefront', 'Cable'], ['plateraise', 'Plate']],
+  traps: [['dbshrug', 'Dumbbell'], ['bbshrug', 'Barbell']],
+  forearms: [['wristcurl', 'Wrist curl'], ['revcurl', 'Reverse curl'], ['farmer', 'Carry']],
+  legext: [['legext', 'Machine'], ['sissy', 'Sissy squat']],
+  bsquat: [['chairsq', 'Chair'], ['sumosq', 'Sumo'], ['bwsquat', 'Squat'], ['lightgoblet', 'Goblet (light)'], ['squatjump', 'Jump squat']],
+  blunge: [['bwrevlunge', 'Reverse'], ['bwsplit', 'Split squat'], ['sidelunge', 'Side'], ['bwstepup', 'Step-up']],
+  bglute: [['bgluteb', 'Bridge'], ['slglutebridge', 'Single-leg'], ['bridgemarch', 'March'], ['benchthrust', 'Bench thrust']],
+  bsideleg: [['sidelegraise', 'Lying'], ['clamshell', 'Clamshell'], ['standsidelift', 'Standing']],
+  jacks: [['jumpingjack', 'Jumping'], ['stepjack', 'Step (low-impact)']],
+  climb: [['mtnclimber', 'Regular'], ['slowclimber', 'Slow'], ['inclineclimber', 'Hands on bench']],
+  knees: [['highknees', 'High knees'], ['march', 'March (low-impact)'], ['buttkicks', 'Butt kicks']],
+  latcard: [['skaters', 'Skaters'], ['lateralshuffle', 'Shuffle'], ['sidestep', 'Side steps (low-impact)']],
+  bplank: [['kneeplank', 'Knee plank'], ['fullplank', 'Plank'], ['plankTaps', 'Shoulder taps']],
+  bcore: [['bdeadbug', 'Dead bug'], ['bbirddog', 'Bird dog'], ['superman', 'Superman'], ['heeltaps', 'Heel taps']],
+  pushprog: [['wallpushup', 'Wall'], ['inclinepushup', 'Incline'], ['kneepushup', 'Knees'], ['fullpushup', 'Full']],
+  bpull: [['snowangel', 'Snow angels'], ['bandrow', 'Band row']],
+  bshoulder: [['lightohp', 'Press'], ['lightlat', 'Lateral'], ['lightfront', 'Front']],
+  bstretch: [['catcow', 'Cat-cow'], ['childpose', 'Child’s pose'], ['hipflexor', 'Hip flexor'], ['hamstretch', 'Hamstring'], ['figure4', 'Figure-4']],
 };
 function variantChips(ex) {
-  const gid = GROUP_OF[ex.id]; if (!gid) return '';
+  const gid = GROUP_OF[ex.id]; if (!gid || isGuest(ex)) return '';
   const quick = (QUICK[gid] || []).filter(([id]) => id === ex.id || !inProgram(id));
   const list = quick.some(([id]) => id === ex.id) ? quick : [[ex.id, eqOf(ex) || 'Current'], ...quick];
   const shown = list.filter(([id]) => id !== ex.id).length, total = swapOptions(ex.id).length;
@@ -402,7 +531,7 @@ function setupSheet(kind, oldId, toId) {
     <input id="sw" class="big-input" inputmode="decimal" value="${fmtW(w)}" aria-label="Starting weight in ${state.unit}">
     <div class="stack"><button class="btn primary" data-action="setup-go">Start with this weight</button>
     <button class="btn" data-action="setup-light">I don’t remember — start light (${wLabel(light)})</button>
-    <button class="btn" data-action="sheet-close">Cancel</button></div>`);
+    <button class="btn" data-action="setup-cancel">Cancel</button></div>`);
 }
 function setupGo(light) {
   const s = ui.setup; if (!s) return;
@@ -426,24 +555,140 @@ function doSwap(oldId, toId, opts = {}) {
   save(); closeSheet(); render(); toast(`Switched to ${fresh.name}`);
 }
 function doAdd(toId, opts = {}) {
-  const spec = SPEC[toId]; if (!spec || inProgram(toId)) return;
+  const spec = SPEC[toId]; if (!spec) return;
+  const fromSearch = !!ui.fromSearch, today = fromSearch && ui.search && ui.search.scope === 'today';
+  if (today ? extrasOf(state.day).includes(toId) : allEx().some(e => e.id === toId)) return;
   const sib = allEx().find(e => GROUP_OF[e.id] === GROUP_OF[toId] && e.load !== 'bw');
   let ex = state.shelf[toId];
   if (!ex) { ex = buildFromSpec(spec, sib); if (opts.w != null) applyWeight(ex, opts.w); if (opts.calib) ex.calib = true; }
-  delete state.shelf[toId];
-  curDay().exercises.push(ex); save(); closeSheet(); render(); toast(`Added ${ex.name}`);
+  if (today) { state.shelf[toId] = ex; addExtra(toId); }
+  else { delete state.shelf[toId]; curDay().exercises.push(ex); }
+  save(); render();
+  if (fromSearch) { searchSheet(); } else closeSheet();
+  toast(today ? `Added ${ex.name} for today` : `Added ${ex.name}`);
 }
-function librarySheet(filter = 'all') {
-  const rows = GROUPS.filter(g => filter === 'all' || g.id === filter).flatMap(g => g.variants.filter(v => !inProgram(v.id)).map(v => ({ g, v })));
-  openSheet(`<h2>Exercise library</h2><p class="lead">Adds to <b>${esc(curDay().name)}</b>. Barbell, dumbbell, machine, cable and bodyweight options.</p>
-    <div class="chips"><button class="chip ${filter === 'all' ? 'on' : ''}" data-action="lib-filter" data-g="all">All</button>${GROUPS.map(g => `<button class="chip ${filter === g.id ? 'on' : ''}" data-action="lib-filter" data-g="${g.id}">${esc(g.name)}</button>`).join('')}</div>
-    ${rows.length ? rows.map(({ g, v }) => `<button class="li" data-action="lib-add" data-to="${v.id}"><div class="grow"><div class="name" style="font-size:15.5px">${esc(v.name)}</div><div class="sub">${esc(v.eq)} · ${esc(g.name)}</div></div><span class="sub">＋</span></button>`).join('') : '<p class="hint">Nothing left in this category — you already have them all.</p>'}
-    <div class="stack" style="margin-top:8px"><button class="btn" data-action="edit-new">Create a custom exercise instead</button><button class="btn" data-action="sheet-close">Close</button></div>`);
+/* ───────────────────────── today-only extras · muscle finder · catch-up · programs ───────────────────────── */
+const extrasOf = dayId => ((state.drafts[dayId] || {}).extra) || [];
+const exercisesFor = day => { const extra = extrasOf(day.id).map(findEx).filter(e => e && !day.exercises.includes(e)); return day.exercises.concat(extra); };
+const isGuest = ex => !curDay().exercises.includes(ex);
+const dayOf = id => state.days.find(d => d.exercises.some(e => e.id === id));
+function resetMarks() {   // clear "done" marks but keep notes and today's extra exercises
+  for (const k of Object.keys(state.drafts)) { const dr = state.drafts[k]; state.drafts[k] = { started: null, ex: {}, extra: dr.extra || [], note: dr.note || '' }; }
 }
-function libAdd(toId) {
-  const spec = SPEC[toId]; if (!spec || inProgram(toId)) return;
-  if (state.shelf[toId]) return doAdd(toId);
-  setupSheet('add', null, toId);
+function addExtra(id) { const dr = draftFor(state.day); dr.extra = dr.extra || []; if (!dr.extra.includes(id)) dr.extra.push(id); save(); }
+
+const infoOf = id => {
+  const s = SPEC[id];
+  if (s) return { id, name: s.name, eq: s.eq, focus: s.focus, group: (groupById(GROUP_OF[id]) || {}).name || '', lvl: s.lvl || 'gym' };
+  const e = findEx(id); return e ? { id, name: e.name, eq: '', focus: 'Custom', group: '', lvl: 'gym' } : null;
+};
+const inToday = id => curDay().exercises.some(e => e.id === id) || extrasOf(state.day).includes(id);
+function matchMuscles(q) {
+  const t = q.trim().toLowerCase(); if (!t) return [];
+  return MUSCLES.filter(m => [m.label.toLowerCase(), ...m.alias].some(a => a.startsWith(t) || a.split(/[\s&-]+/).some(w => w.startsWith(t))));
+}
+function searchRows(q, S) {
+  const t = q.trim().toLowerCase(), tokens = t.split(/\s+/).filter(Boolean);
+  const ms = matchMuscles(t), seen = new Set(), rows = [];
+  const push = (id, why) => {
+    if (seen.has(id) || inToday(id)) return;
+    const i = infoOf(id); if (!i) return;
+    if (S.lvl !== 'all' && i.lvl !== S.lvl) return;
+    seen.add(id); rows.push(Object.assign({ why }, i));
+  };
+  ms.forEach(m => m.top.forEach(id => push(id, 'top')));
+  ms.forEach(m => m.groups.forEach(gid => { const g = groupById(gid); if (g) g.variants.slice().sort((a, b) => (b.kind === 'compound') - (a.kind === 'compound')).forEach(v => push(v.id, 'muscle')); }));
+  if (tokens.length) {
+    const ids = Object.keys(SPEC).concat(allEx().filter(e => !SPEC[e.id]).map(e => e.id));
+    ids.map(id => { const i = infoOf(id); return { id, i, hay: `${i.name} ${i.eq} ${i.group} ${i.focus}`.toLowerCase() }; })
+      .filter(x => tokens.every(tk => x.hay.includes(tk)))
+      .sort((a, b) => (b.i.name.toLowerCase().startsWith(tokens[0]) ? 1 : 0) - (a.i.name.toLowerCase().startsWith(tokens[0]) ? 1 : 0))
+      .forEach(x => push(x.id, 'name'));
+  }
+  return { ms, rows };
+}
+function paintSearch() {
+  const S = ui.search, box = $('#qs-results'); if (!box) return;
+  const { ms, rows } = searchRows(S.q, S), q = S.q.trim();
+  const first = new Set(ms.map(m => m.id));
+  $('#qs-muscles').innerHTML = MUSCLES.slice().sort((a, b) => (first.has(b.id) ? 1 : 0) - (first.has(a.id) ? 1 : 0))
+    .map(m => `<button class="chip small ${first.has(m.id) ? 'sel' : ''}" data-action="sm" data-m="${esc(m.label)}">${esc(m.label)}</button>`).join('');
+  let h = '';
+  if (ms.length) h += `<div class="coach" style="margin:0 0 10px">💡 <b>${esc(ms[0].label)}:</b> ${esc(ms[0].tip)}</div>`;
+  if (!q) h += `<p class="hint" style="margin:4px 2px 10px">Start typing a muscle — like <b>sho</b> for shoulders — or tap one above.</p>`;
+  else if (!rows.length) h += `<p class="hint" style="margin:4px 2px 10px">Nothing matches “${esc(q)}”${S.lvl !== 'all' ? ' in this filter — try All' : ''}. You can also create a custom exercise below.</p>`;
+  h += rows.slice(0, 40).map(r => {
+    const dn = (dayOf(r.id) || {}).name, shelved = !!state.shelf[r.id];
+    const sub = `${r.eq ? r.eq + ' · ' : ''}${r.focus}${dn ? ' · in ' + dn : shelved ? ' · used before' : ''}`;
+    return `<button class="li" data-action="s-add" data-id="${r.id}"><div class="grow"><div class="name" style="font-size:15.5px">${esc(r.name)}${r.why === 'top' ? '<span class="tag up">⭐ top pick</span>' : ''}</div><div class="sub">${esc(sub)}</div></div><span class="sub" style="font-size:20px">＋</span></button>`;
+  }).join('');
+  if (rows.length > 40) h += `<p class="hint" style="text-align:center">Showing 40 of ${rows.length} — keep typing to narrow it down.</p>`;
+  box.innerHTML = h;
+}
+function searchSheet() {
+  const S = ui.search = ui.search || { q: '', scope: 'today', lvl: state.programId === 'beginner' ? 'beginner' : 'all' };
+  const seg = (action, key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-action="${action}" data-v="${v}" class="${S[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  openSheet(`<div class="searchbar"><h2>Find exercises</h2>
+    <input id="qs" class="search" type="search" value="${esc(S.q)}" placeholder="Muscle or exercise — try “shoulders”" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search exercises"></div>
+    <div class="chips" id="qs-muscles"></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:0 0 12px"><span class="hint">Add:</span>${seg('sscope', 'scope', [['today', 'Today only'], ['keep', 'Keep in plan']])}${seg('slvl', 'lvl', [['all', 'All'], ['gym', 'Gym'], ['beginner', 'Beginner']])}</div>
+    <div id="qs-results"></div>
+    <div class="stack" style="margin-top:8px"><button class="btn" data-action="edit-new">Create a custom exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`, 'finder');
+  paintSearch();
+}
+function searchAdd(id) {
+  ui.fromSearch = true;
+  if (inProgram(id) || state.shelf[id]) {              // already known (other day, or used before): no weight question
+    if (inProgram(id)) { addExtra(id); render(); searchSheet(); toast('Added for today'); return; }
+    return doAdd(id);
+  }
+  setupSheet('add', null, id);
+}
+
+// ── catch-up: exercises skipped in a recent session on another day
+function catchUp() {
+  const now = Date.now();
+  for (let i = state.sessions.length - 1; i >= 0; i--) {
+    const s = state.sessions[i];
+    if (now - new Date(s.date) > 6 * DAY_MS) break;
+    if (s.day === state.day || (state.catchDone || []).includes(s.id)) continue;
+    const day = state.days.find(d => d.id === s.day); if (!day) continue;
+    const covered = ex => state.sessions.some(x => new Date(x.date) >= new Date(s.date) && x.ex.some(e => e.id === ex.id || (GROUP_OF[e.id] && GROUP_OF[e.id] === GROUP_OF[ex.id])));
+    const missed = day.exercises.filter(e => !covered(e) && !inToday(e.id));
+    if (missed.length) return { s, day, missed: missed.slice(0, 6) };
+  }
+  return null;
+}
+function catchCard() {
+  const c = catchUp(); if (!c) return '';
+  const m = MUSCLES.find(x => x.groups.includes(GROUP_OF[c.missed[0].id]));
+  return `<section class="card catch"><div class="row between"><div class="name" style="font-size:15.5px">↩︎ Skipped something?</div><button class="icon-btn" data-action="catch-dismiss" data-id="${c.s.id}" aria-label="Dismiss">✕</button></div>
+    <div class="sub" style="margin:2px 0 10px;font-size:14px">In your <b>${esc(c.day.name)}</b> workout (${daysAgo(c.s.date)}) you didn’t do: ${esc(c.missed.map(e => e.name).join(', '))}.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary sm" data-action="catch-add" data-id="${c.s.id}">Add them to today</button>${m ? `<button class="btn sm" data-action="catch-find" data-m="${esc(m.label)}">Find ${esc(m.label.toLowerCase())} options</button>` : ''}</div></section>`;
+}
+
+// ── programs: "My program" and "Beginner" each keep their own days, history, drafts and shelf
+const PROG_KEYS = ['days', 'sessions', 'drafts', 'shelf', 'mode', 'day'];
+function beginnerDays() {
+  const mk = ids => ids.map(id => buildFromSpec(SPEC[id]));
+  return [
+    { id: 'b1', name: 'Lower Body Basics', exercises: mk(['sumosq', 'bwrevlunge', 'bgluteb', 'sidelegraise', 'bwcalf']) },
+    { id: 'b2', name: 'Cardio & Movement', exercises: mk(['jumpingjack', 'mtnclimber', 'highknees', 'skaters', 'kneeplank']) },
+    { id: 'b3', name: 'Upper Body & Core', exercises: mk(['kneepushup', 'snowangel', 'lightohp', 'bdeadbug', 'bbirddog', 'superman']) },
+    { id: 'b4', name: 'Stretch & Mobility', exercises: mk(['catcow', 'childpose', 'hipflexor', 'hamstretch', 'figure4']) },
+  ];
+}
+function switchProgram(id) {
+  if (state.programId === id) return;
+  state.programs[state.programId] = Object.fromEntries(PROG_KEYS.map(k => [k, state[k]]));
+  const nxt = state.programs[id] || (id === 'beginner'
+    ? { days: beginnerDays(), sessions: [], drafts: {}, shelf: {}, mode: 'hyp', day: 'b1' }
+    : { days: defaults().days, sessions: [], drafts: {}, shelf: {}, mode: 'hyp', day: 'legs' });
+  PROG_KEYS.forEach(k => { state[k] = nxt[k]; });
+  delete state.programs[id]; state.programId = id;
+  ui.search = null; ui.chat = null; ui.tab = 'train'; rest = null; clearInterval(restT);
+  state.day = nextDay().id; save(); window.scrollTo(0, 0); render();
+  toast(id === 'beginner' ? '🌱 Beginner program' : 'My program');
 }
 
 /* ───────────────────────── personality: quotes, facts, coach ───────────────────────── */
@@ -531,7 +776,7 @@ const FACTS = [
   'Consistency beats intensity: three steady sessions a week for a year beats one heroic month.',
 ];
 const CHEERS = ['Crushed it', 'Strong work', 'Another one in the bank', 'Session complete', 'Beast mode: done', 'Look at you go'];
-const DAY_EMOJI = { legs: '🦵', pull: '🧗', push: '💪' };
+const DAY_EMOJI = { legs: '🦵', pull: '🧗', push: '💪', b1: '🌱', b2: '🏃', b3: '🤸', b4: '🧘' };
 const FEEL_MSG = {
   energized: 'Love that energy — a great day to chase a rep PR. 🔥',
   normal: 'Solid. Stick to the plan and let the numbers climb.',
@@ -593,16 +838,17 @@ function suggestions() {
   else if (rem >= left + 1) out.push({ icon: '📅', hot: true, title: 'Every day counts this week', text: `${c} of ${g} done with ${left + 1} day${left ? 's' : ''} left including today. A short session beats skipping.`, label: `Open ${nd.name}`, act: `goday:${nd.id}` });
   else out.push({ icon: '📅', title: `${c} of ${g} workouts this week`, text: `${rem} more to go and ${left + 1} day${left ? 's' : ''} left including today. You’re on track.` });
 
+  if (state.programId === 'beginner') out.push({ icon: '🌱', title: 'Beginner tips', text: 'Move with control, breathe, and stop if something hurts. Rest 30–60 seconds between sets, take a rest day between hard days, and add reps before making a move harder.' });
   const ready = readyList();
   if (ready.length) out.push({ icon: '⬆️', hot: true, title: `Ready to go heavier (${ready.length})`, text: `${ready.slice(0, 4).map(e => e.name).join(', ')}${ready.length > 4 ? '…' : ''} — you’ve earned the next step up.`, label: 'See Progress', act: 'tab:progress' });
   const stalled = stalledList();
   if (stalled.length) out.push({ icon: '🧱', hot: true, title: 'Time to deload', text: `${stalled.slice(0, 3).map(e => e.name).join(', ')} stalled or missed reps repeatedly. Drop about 10%, check sleep and food, then rebuild.`, label: 'See Progress', act: 'tab:progress' });
 
-  if (state.mode === 'hyp' && n >= 6) {
+  if (state.programId !== 'beginner' && state.mode === 'hyp' && n >= 6) {
     const strReady = allEx().filter(ex => { if (!ex.strength) return false; const h = hist(ex.id, 'hyp')[0]; return h && isTop(h, { sets: h.sets, max: h.max }); });
     if (strReady.length >= 2 || state.goal === 'strength') out.push({ icon: '🏋️', title: 'Try a 5×5 strength block', text: strReady.length >= 2 ? `${strReady.length} of your compound lifts have maxed out the 3×10–12 range. A 4–6 week 5×5 block on those lifts is a great next step (isolation stays 3×10–12).` : 'You want to get stronger — 5×5 on your compound lifts is the classic way. Isolation work stays 3×10–12.', label: 'Switch to 5×5', act: 'mode:str' });
   }
-  if (state.mode === 'str') {
+  if (state.programId !== 'beginner' && state.mode === 'str') {
     const oldest = (() => { let d = null; for (let i = state.sessions.length - 1; i >= 0 && state.sessions[i].mode === 'str'; i--) d = state.sessions[i].date; return d; })();
     if (oldest && Date.now() - new Date(oldest) > 35 * DAY_MS) out.push({ icon: '🔄', title: 'Time to cycle back?', text: 'You’ve been in 5×5 for 5+ weeks. Switching back to 3×10–12 for a few weeks lets joints recover and builds muscle.', label: 'Switch to 3×10', act: 'mode:hyp' });
     else out.push({ icon: '🔥', title: 'Warm up for 5×5', text: 'Before your first heavy set, do 2–3 ramp-up sets (about 50%, 70%, 85% of the working weight) with fewer reps.' });
@@ -642,6 +888,7 @@ function viewHero() {
   return `<section class="hero">
     <div class="row between"><div class="grow"><div class="greet">${greeting()}${state.name ? ', ' + esc(state.name) : ''} 👋</div>
       <div class="sub">${dayName} · Up next: <b>${DAY_EMOJI[nd.id] || ''} ${esc(nd.name)}</b>${st ? ` · 🔥 ${st}-week streak` : ''}</div></div>${ring(c, g)}</div>
+    <div style="margin-top:8px"><button class="linkbtn" style="padding-left:0" data-action="program" data-p="${state.programId === 'beginner' ? 'main' : 'beginner'}">${state.programId === 'beginner' ? '🌱 Beginner program · switch to My program' : '🌱 Try the Beginner program'}</button></div>
   </section>${quoteSection()}${factBlock()}${feelCard()}${tip ? `<button class="banner tip" data-action="sug" data-act="${esc(tip.act || 'tab:coach')}"><b>${tip.icon} ${esc(tip.title)}</b><span>${esc(tip.text)}</span></button>` : ''}`;
 }
 
@@ -817,7 +1064,7 @@ function openSheet(html, cls = '') {
   $('#sheet-root').innerHTML = `<div class="backdrop" data-action="sheet-bg"><div class="sheet ${cls}" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   document.body.style.overflow = 'hidden';
 }
-function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.overflow = ''; }
+function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.overflow = ''; ui.fromSearch = false; }
 
 /* ───────────────────────── views ───────────────────────── */
 function render() {
@@ -841,11 +1088,12 @@ const checkinBanner = () => checkinDue() ? `<button class="banner" data-action="
 function viewTrain() {
   const day = curDay(), dr = state.drafts[day.id];
   const logged = draftLogged(day.id);
-  let h = viewHero() + checkinBanner();
+  let h = viewHero() + checkinBanner() + catchCard();
   h += `<div class="chips">${state.days.map(d => `<button class="chip ${d.id === day.id ? 'on' : ''}" data-action="day" data-id="${d.id}">${DAY_EMOJI[d.id] || ''} ${esc(d.name)}${draftLogged(d.id) ? ' •' : ''}</button>`).join('')}</div>`;
-  h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
-  h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap ⏱ to time your rest. When you finish an exercise, mark it done.'}</p>`;
-  h += day.exercises.map(card).join('');
+  if (state.programId === 'beginner') h += `<p class="hint" style="margin:0 4px 14px">🌱 <b>Beginner program.</b> Form first, rest 30–60 seconds between sets, and add reps before making things harder. Tap the chips on a card for easier or harder versions.</p>`;
+  else h += `<div class="seg full" style="margin-bottom:6px"><button data-action="mode" data-mode="hyp" class="${state.mode === 'hyp' ? 'on' : ''}">3 × 10  Volume</button><button data-action="mode" data-mode="str" class="${state.mode === 'str' ? 'on' : ''}">5 × 5  Strength</button></div>`;
+  if (state.programId !== 'beginner') h += `<p class="hint" style="margin:6px 4px 14px">${state.mode === 'str' ? 'Main compound lifts go heavy for 5×5. Isolation &amp; core stay at 3×10–15 to protect your joints.' : 'Tap ⏱ to time your rest. When you finish an exercise, mark it done.'}</p>`;
+  h += exercisesFor(day).map(card).join('');
   h += noteCard(day, dr);
   h += `<div class="stack" style="margin-top:6px">
     <button class="btn primary" data-action="finish" ${logged ? '' : 'disabled'}>Finish workout${logged ? ` · ${logged} exercise${logged === 1 ? '' : 's'} done` : ''}</button>
@@ -878,6 +1126,7 @@ function card(ex) {
   if (!bw && last && w > last.w + 0.01) tag = `<span class="tag up">↑ ${fmtW(w - last.w)}</span>`;
   else if (!bw && last && w < last.w - 0.01) tag = `<span class="tag down">↓ ${fmtW(last.w - w)}</span>`;
   const newTag = ex.isNew && !last ? '<span class="tag new">new</span>' : '';
+  const guest = isGuest(ex), gday = guest ? (dayOf(ex.id) || {}).name : '';
 
   let stepper = '';
   if (!bw) {
@@ -896,14 +1145,15 @@ function card(ex) {
   const effort = nLogged ? `<div class="effort"><span class="hint">Felt:</span><div class="seg" role="group">${[['easy', 'Easy'], ['good', 'Good'], ['hard', 'Hard']].map(([k, t]) => `<button data-action="effort" data-id="${ex.id}" data-v="${k}" class="${(d.effort || 'good') === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>` : '';
 
   return `<section class="card ${done ? 'done' : ''}">
-    <div class="row between"><div class="grow"><div class="name">${esc(ex.name)}${newTag}${tag}</div>
-      <div class="sub">${rangeLabel(sc)}${eqOf(ex) ? ' · ' + esc(eqOf(ex)) : ''}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
+    <div class="row between"><div class="grow"><div class="name">${esc(ex.name)}${newTag}${tag}${guest ? `<span class="tag new">today${gday ? ' · from ' + esc(gday) : ''}</span>` : ''}</div>
+      <div class="sub">${rangeLabel(sc, ex)}${eqOf(ex) ? ' · ' + esc(eqOf(ex)) : ''}${m === 'str' ? ' · strength' : ''}${ex.note ? ' · ' + esc(ex.note) : ''}</div></div>
+      ${guest ? `<button class="icon-btn" data-action="rm-extra" data-id="${ex.id}" aria-label="Remove from today" title="Remove from today">✕</button>` : ''}
       <button class="icon-btn" data-action="ex-menu" data-id="${ex.id}" aria-label="Details">⋯</button></div>
     ${variantChips(ex)}
     ${ex.calib && !bw ? '<div class="coach" style="margin:10px 0 0">🎯 <b>Finding your weight.</b> Use +/− until the last rep of each set feels hard but doable (about 2 reps left). I’ll learn from today.</div>' : ''}
     ${stepper}
     ${timerBtn(ex)}
-    <div class="markrow"><button class="markbtn ${mk === 'hit' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="hit" aria-pressed="${mk === 'hit'}">${mk === 'hit' ? '✓ Done' : 'Mark done'} · all ${sc.sets} × ${sc.max}</button><button class="markbtn short ${mk === 'short' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="short" aria-pressed="${mk === 'short'}">Fell short</button></div>
+    <div class="markrow"><button class="markbtn ${mk === 'hit' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="hit" aria-pressed="${mk === 'hit'}">${mk === 'hit' ? '✓ Done' : 'Mark done'} · all ${sc.sets} × ${sc.max}${ex.secs ? ' sec' : ''}</button><button class="markbtn short ${mk === 'short' ? 'on' : ''}" data-action="mark" data-id="${ex.id}" data-v="short" aria-pressed="${mk === 'short'}">Fell short</button></div>
     <div class="hint">${esc(lastLine)}</div>
     ${effort}${coach}
   </section>`;
@@ -954,6 +1204,9 @@ const fmtDate = iso => new Date(iso).toLocaleDateString(undefined, { weekday: 's
 
 function viewMore() {
   return `
+  <div class="h2">Program</div>
+  <div class="seg full"><button data-action="program" data-p="main" class="${state.programId !== 'beginner' ? 'on' : ''}">My program</button><button data-action="program" data-p="beginner" class="${state.programId === 'beginner' ? 'on' : ''}">🌱 Beginner</button></div>
+  <p class="hint" style="margin:8px 4px">Each program keeps its own workouts and history. <b>Beginner</b> is bodyweight-first: lower body basics, cardio &amp; movement, upper body &amp; core, and stretching — with easier and harder versions of every move.</p>
   <div class="h2">Profile</div>
   <button class="btn" data-action="profile">${state.name ? 'Hi, ' + esc(state.name) + ' · ' : ''}Edit name &amp; weekly goal (${state.goalDays} days)</button>
   <div class="h2">Check-in</div>
@@ -1067,7 +1320,7 @@ function finishWorkout() {
   const day = curDay(), dr = state.drafts[day.id];
   if (!dr) return;
   const items = [];
-  for (const ex of day.exercises) {
+  for (const ex of exercisesFor(day)) {
     const d = dr.ex[ex.id]; if (!d) continue;
     const m = emode(ex), sc = scheme(ex, m);
     const reps = Array.from({ length: sc.sets }, (_, i) => d.reps[i] || 0);
@@ -1132,14 +1385,14 @@ function detailSheet(id) {
     <p class="lead">${ex.kind === 'compound' ? 'Compound' : 'Isolation'} · ${ex.load === 'bw' ? 'bodyweight' : `3×10 weight ${wLabel(ex.wHyp)}${ex.strength ? ` · 5×5 weight ${wLabel(ex.wStr)}` : ''}`}${best ? ` · est. 1RM ${wLabel(best)}` : ''}</p>
     <div class="coach ${ev.action === 'up' ? 'up' : ev.action === 'down' ? 'down' : ''}" style="margin:0 0 14px"><b>${esc(ev.title)}.</b> ${esc(ev.why)}</div>
     ${h.length ? `<table class="t"><tr><th>Date</th><th>Weight</th><th>Reps</th></tr>${h.slice(0, 8).map(s => `<tr><td>${new Date(s.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${s.w ? wLabel(s.w) : 'BW'}</td><td>${repsLabel(s)}${s.m === 'str' ? ' <span class="tag">5×5</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="hint">No sessions logged yet.</p>'}
-    <div class="stack" style="margin-top:16px">${GROUP_OF[id] ? `<button class="btn" data-action="swap" data-id="${id}">⇄ Swap variation (barbell, dumbbell, machine…)</button>` : ''}<button class="btn" data-action="edit-ex" data-id="${id}">Edit exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`);
+    <div class="stack" style="margin-top:16px">${GROUP_OF[id] && dayOf(id) ? `<button class="btn" data-action="swap" data-id="${id}">⇄ Swap variation (barbell, dumbbell, machine…)</button>` : ''}<button class="btn" data-action="edit-ex" data-id="${id}">Edit exercise</button><button class="btn" data-action="sheet-close">Close</button></div>`);
 }
 
 function editSheet(id) {
   const isNew = !id;
   const ex = isNew ? E({ id: uid(), name: '', wHyp: 10, kind: 'accessory' }) : findEx(id);
   const sel = (v, cur) => v === cur ? 'selected' : '';
-  openSheet(`${isNew ? '<button class="btn primary" data-action="library" style="margin-bottom:12px">📚 Choose from the exercise library</button>' : ''}<h2>${isNew ? 'Or create a custom one' : 'Edit exercise'}</h2><p class="lead">${isNew ? 'Added to ' + esc(curDay().name) + '.' : 'Weights are in ' + state.unit + '.'}</p>
+  openSheet(`${isNew ? '<button class="btn primary" data-action="add-ex" style="margin-bottom:12px">🔎 Find an exercise instead</button>' : ''}<h2>${isNew ? 'Or create a custom one' : 'Edit exercise'}</h2><p class="lead">${isNew ? 'Added to ' + esc(curDay().name) + '.' : 'Weights are in ' + state.unit + '.'}</p>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(ex.name)}" autocomplete="off"></label>
     <div class="grid2">
       <label class="field"><span>Type</span><select id="f-kind"><option value="compound" ${sel('compound', ex.kind)}>Compound (can do 5×5)</option><option value="accessory" ${sel('accessory', ex.kind)}>Isolation / core</option></select></label>
@@ -1217,9 +1470,9 @@ function checkinResults() {
   else if (ci.feel === 'easy') recs.push({ t: 'Weights feel too easy. Add one step on your compound lifts' + (hurt.size ? ' (skipping the sore areas).' : '.'), label: 'Add one step to compounds', fn: () => stepAll(e => e.kind === 'compound', hurt) });
   else if (ci.feel === 'heavy') recs.push({ t: 'Weights feel too heavy. Take ~10% off the compounds for 2 weeks and rebuild with clean reps.', label: 'Reduce compounds 10%', fn: () => scaleAll(e => e.kind === 'compound', 0.9) });
   else recs.push({ t: 'Weights feel about right — keep following the post-workout suggestions.' });
-  if (ci.goal === 'strength' && state.mode === 'hyp') recs.push({ t: 'You want strength: run a 4–6 week 5×5 block on your compound lifts (isolation stays 3×10–12). Heavier loads build strength faster; muscle growth is similar when sets are taken close to failure (Schoenfeld 2017).', label: 'Switch to 5×5', fn: () => { state.mode = 'str'; state.drafts = {}; } });
-  if (ci.goal === 'muscle' && state.mode === 'str') recs.push({ t: 'For muscle growth 3×10–12 is plenty. Consider switching back after your strength block.', label: 'Switch to 3×10', fn: () => { state.mode = 'hyp'; state.drafts = {}; } });
-  if (state.sessions.length >= 12 && state.mode === 'hyp' && ci.goal !== 'muscle' && ci.goal !== 'strength') recs.push({ t: 'You have 12+ sessions logged — you’re ready to try a 5×5 block on your compounds when you want a change.', label: 'Try 5×5 mode', fn: () => { state.mode = 'str'; state.drafts = {}; } });
+  if (ci.goal === 'strength' && state.mode === 'hyp') recs.push({ t: 'You want strength: run a 4–6 week 5×5 block on your compound lifts (isolation stays 3×10–12). Heavier loads build strength faster; muscle growth is similar when sets are taken close to failure (Schoenfeld 2017).', label: 'Switch to 5×5', fn: () => { state.mode = 'str'; resetMarks(); } });
+  if (ci.goal === 'muscle' && state.mode === 'str') recs.push({ t: 'For muscle growth 3×10–12 is plenty. Consider switching back after your strength block.', label: 'Switch to 3×10', fn: () => { state.mode = 'hyp'; resetMarks(); } });
+  if (state.sessions.length >= 12 && state.mode === 'hyp' && ci.goal !== 'muscle' && ci.goal !== 'strength') recs.push({ t: 'You have 12+ sessions logged — you’re ready to try a 5×5 block on your compounds when you want a change.', label: 'Try 5×5 mode', fn: () => { state.mode = 'str'; resetMarks(); } });
   ci.recs = recs;
   openSheet(`<h2>Recommendations</h2><p class="lead">Based on your answers:</p>
     ${recs.map((r, i) => `<div class="card" style="margin-bottom:10px"><div class="prose" style="margin-bottom:${r.fn ? 10 : 0}px">${esc(r.t)}</div>${r.fn ? `<button class="btn primary sm" data-action="ci-apply" data-i="${i}">${esc(r.label)}</button>` : ''}</div>`).join('')}
@@ -1262,7 +1515,7 @@ document.addEventListener('click', e => {
     case 'mode': {
       if (state.mode === t.dataset.mode) break;
       if (Object.keys(state.drafts).some(draftLogged) && !confirm('Switching clears what you’ve marked done in this workout. Switch anyway?')) break;
-      state.mode = t.dataset.mode; state.drafts = {}; save(); render(); break;
+      state.mode = t.dataset.mode; resetMarks(); save(); render(); break;
     }
     case 'wstep': { const ex = findEx(id), d = dex(ex); d.w = stepW(ex, d.w, +t.dataset.dir); save(); render(); break; }
     case 'wedit': weightSheet(id); break;
@@ -1276,11 +1529,18 @@ document.addEventListener('click', e => {
     case 'review-apply': applyReview(); break;
     case 'ex-menu': case 'ex-detail': detailSheet(id); break;
     case 'edit-ex': editSheet(id); break;
-    case 'add-ex': librarySheet(); break;
+    case 'add-ex': case 'search': ui.search = null; searchSheet(); break;
     case 'edit-new': editSheet(null); break;
-    case 'library': librarySheet(); break;
-    case 'lib-filter': librarySheet(t.dataset.g); break;
-    case 'lib-add': libAdd(t.dataset.to); break;
+    case 'sscope': ui.search.scope = t.dataset.v; searchSheet(); break;
+    case 'slvl': ui.search.lvl = t.dataset.v; searchSheet(); break;
+    case 'sm': { ui.search.q = t.dataset.m; const qi = $('#qs'); if (qi) qi.value = t.dataset.m; paintSearch(); break; }
+    case 's-add': searchAdd(id); break;
+    case 'setup-cancel': if (ui.fromSearch) searchSheet(); else closeSheet(); break;
+    case 'rm-extra': { const dr = draftFor(state.day); dr.extra = (dr.extra || []).filter(x => x !== id); delete dr.ex[id]; save(); render(); break; }
+    case 'catch-dismiss': (state.catchDone ||= []).push(id); save(); render(); break;
+    case 'catch-add': { const c = catchUp(); if (c) { c.missed.forEach(e => addExtra(e.id)); (state.catchDone ||= []).push(c.s.id); save(); render(); toast(`Added ${c.missed.length} for today`); } break; }
+    case 'catch-find': ui.search = ui.search || null; ui.search = Object.assign(ui.search || { scope: 'today', lvl: state.programId === 'beginner' ? 'beginner' : 'all' }, { q: t.dataset.m }); searchSheet(); break;
+    case 'program': switchProgram(t.dataset.p); break;
     case 'swap': swapSheet(id); break;
     case 'do-swap': case 'vchip': chooseVariant(id, t.dataset.to); break;
     case 'setup-go': setupGo(false); break;
@@ -1346,7 +1606,7 @@ document.addEventListener('click', e => {
       else if (k === 'tab') ui.tab = v;
       else if (k === 'mode') {
         if (Object.keys(state.drafts).some(draftLogged) && !confirm('Switching clears what you’ve marked done in this workout. Switch anyway?')) break;
-        state.mode = v; state.drafts = {}; ui.tab = 'train';
+        state.mode = v; resetMarks(); ui.tab = 'train';
       }
       save(); window.scrollTo(0, 0); render(); break;
     }
@@ -1366,7 +1626,10 @@ document.addEventListener('click', e => {
     case 'reset': if (confirm('Erase ALL workouts and settings on this device?') && confirm('Really erase everything? This cannot be undone.')) { state = defaults(); save(); render(); toast('Reset'); } break;
   }
 });
-document.addEventListener('input', e => { if (e.target.id === 'wnote') { draftFor(state.day).note = e.target.value; save(); } });
+document.addEventListener('input', e => {
+  if (e.target.id === 'wnote') { draftFor(state.day).note = e.target.value; save(); }
+  else if (e.target.id === 'qs' && ui.search) { ui.search.q = e.target.value; paintSearch(); }
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
   if (e.key === 'Enter' && e.target.id === 'wv') { const b = document.querySelector('[data-action=wsave]'); b && b.click(); }
